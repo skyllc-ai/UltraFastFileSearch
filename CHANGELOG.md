@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - update: a run whose rollback did not finish keeps its journal for the next recovery, and a service that will not stop aborts the update with the others restarted
 - update: `repair` leaves the `.bak` files alone while an update is running, interrupted or unreadable
 - update: the watchdog is stopped only if its recorded PID is still a watchdog, and is not started twice
+- update: a test parses every Windows application manifest (the os error 14001 crash was a malformed one), and the comment in `uffs-update`'s no longer blames `assemblyIdentity`
 
 ## [0.6.47] - 2026-11-10
 

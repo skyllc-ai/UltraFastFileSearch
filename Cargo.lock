@@ -4701,6 +4701,7 @@ version = "0.6.47"
 dependencies = [
  "anyhow",
  "dirs-next",
+ "quick-xml",
  "serde",
  "serde_json",
  "sysinfo",
