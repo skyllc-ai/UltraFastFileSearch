@@ -39,6 +39,19 @@ ignore = [
   # polars-io adopting object_store 0.14. Remove together with the ignore above.
   # See: https://rustsec.org/advisories/RUSTSEC-2026-0194
   "RUSTSEC-2026-0194",
+  # chrono is UNMAINTAINED (RUSTSEC-2026-0543): an advisory, not a vulnerability,
+  # no CVE, and no version to move to. Owner's decision of 2026-12-08: exempt,
+  # with the reason, as docenta did on 2026-11-17. Polars (chrono-tz, polars-time,
+  # polars-arrow) and the MCP library rmcp require it, so replacing our own uses
+  # would not remove it. Ours: the local time zone offset and the formatting of
+  # MFT timestamps in uffs-core / uffs-format, timestamps in the uffs-mft
+  # reports, uffs-bench, uffs-diag and the CI pipeline. None of them parses
+  # untrusted date text.
+  # Tracking: move our direct uses to a maintained crate (`jiff` or `time`, the
+  # advisory's own alternatives); drop this once polars and rmcp no longer
+  # require chrono; re-audit at once if a vulnerability is filed against it.
+  # See: https://rustsec.org/advisories/RUSTSEC-2026-0543
+  "RUSTSEC-2026-0543",
 ]
 
 [licenses]

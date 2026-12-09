@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - update: the watchdog is stopped only if its recorded PID is still a watchdog, and is not started twice
 - update: a test parses every Windows application manifest (the os error 14001 crash was a malformed one), and the comment in `uffs-update`'s no longer blames `assemblyIdentity`
 - deps: `serde_json` 1.0.157 and `url` 2.5.9 for their security advisories (RUSTSEC-2026-0592, -0649, -0650, -0659); `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace yanked versions
+- deps: `chrono` is listed as unmaintained (RUSTSEC-2026-0543) with no version to move to; Polars and rmcp require it, and `deny.toml` ignores it with the reason and the condition for removing it
 
 ## [0.6.47] - 2026-11-10
 
