@@ -467,6 +467,12 @@ criteria = "safe-to-deploy"
 delta = "1.1.10 -> 1.1.11"
 notes = "Reviewed the delta: zlib-rs backend gains decompress_uninit/compress_uninit forwarding to zlib-rs safe APIs with the written count from total_out as before; reset fixes for C, miniz and zlib-rs backends; zio Writer finished flag, UnexpectedEof on truncation, buf_pos cursor with a no-progress guard; unsafe site count per file unchanged; no build script. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
 
+[[audits.form_urlencoded]]
+who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.2.2 -> 1.2.3"
+notes = "Delta reviewed line by line (cargo vet diff, local): a start position past the target's length is clamped instead of panicking, a doc line, and the percent-encoding requirement raised to 2.3.2 (already locked). No unsafe, no I/O, no process, no network, no build script."
+
 [[audits.fs4]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -950,6 +956,12 @@ Audit rationale (Apr 2026, v0.5.71):
   (analogous to stdlib env!()). Bounded to compile time, returns a compile
   error on missing var rather than silently succeeding.
 - License: MIT OR Apache-2.0 (inherited from paste)."""
+
+[[audits.pin-project-lite]]
+who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.17 -> 0.2.19"
+notes = "src/lib.rs and Cargo.toml deltas read in full; the changed files under tests/ are not built here and were not read. The macro rejects more misuse at compile time: PinnedDrop with project_replace, a cfg-disabled PinnedDrop, and a Drop impl on an unsized type. New unsafe is a marker trait without methods and its impls; the generated destructor still pins self once and calls the inner function once (the added closure is never called). No I/O, no process, no network, no build script, no new runtime dependency."
 
 [[audits.pkg-config]]
 who = "Robert M1 <clauderobert@nios.net>"

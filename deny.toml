@@ -16,10 +16,6 @@
 # Deny all vulnerabilities
 version = 2
 ignore = [
-  # bincode is unmaintained but is a transitive dependency of Polars (polars-utils)
-  # No action required from our side - Polars team will handle migration
-  # See: https://rustsec.org/advisories/RUSTSEC-2025-0141
-  "RUSTSEC-2025-0141",
   # quick-xml <0.41: unbounded namespace-declaration allocation in NsReader (DoS on
   # untrusted XML). Transitive-only: polars-io -> object_store 0.13 -> quick-xml ^0.39.
   # NOT reachable in UFFS: the vulnerable path is object_store's cloud-store XML LIST
