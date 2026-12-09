@@ -12,41 +12,19 @@
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use anyhow::{Context as _, Result, ensure};
-    use quick_xml::Reader;
-    use quick_xml::events::Event;
+    use anyhow::{Context as _, Result};
+    use roxmltree::Document;
 
-    /// Parse `xml` strictly (comments included) and return the `level` of its
+    /// Parse `xml` (comments included) and return the `level` of its
     /// `requestedExecutionLevel`.
     fn execution_level(xml: &str) -> Result<String> {
-        let mut reader = Reader::from_str(xml);
-        reader.config_mut().check_comments = true;
-        let mut level = None;
-        let mut depth = 0_usize;
-        loop {
-            let event = reader
-                .read_event()
-                .with_context(|| format!("at byte {}", reader.error_position()))?;
-            if matches!(event, Event::Eof) {
-                break;
-            } else if matches!(event, Event::Start(_)) {
-                depth += 1;
-            } else if matches!(event, Event::End(_)) {
-                depth -= 1;
-            }
-            if let Event::Start(tag) | Event::Empty(tag) = event {
-                for attribute in tag.attributes() {
-                    let found = attribute?;
-                    if tag.local_name().as_ref() == b"requestedExecutionLevel"
-                        && found.key.as_ref() == b"level"
-                    {
-                        level = Some(String::from_utf8(found.value.into_owned())?);
-                    }
-                }
-            }
-        }
-        ensure!(depth == 0, "an element is not closed");
-        level.context("no requestedExecutionLevel")
+        let document = Document::parse(xml)?;
+        document
+            .descendants()
+            .find(|node| node.tag_name().name() == "requestedExecutionLevel")
+            .and_then(|node| node.attribute("level"))
+            .map(str::to_owned)
+            .context("no requestedExecutionLevel with a level")
     }
 
     /// The manifests the workspace's build scripts embed.

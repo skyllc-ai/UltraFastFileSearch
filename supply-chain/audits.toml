@@ -1525,6 +1525,12 @@ criteria = "safe-to-deploy"
 delta = "3.8.0 -> 3.9.0"
 notes = "Reviewed the delta: CHANGELOG and version metadata only; no code change. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
 
+[[audits.roxmltree]]
+who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+version = "0.20.0"
+notes = "First-hand review (2026-08-12): read-only XML tree parser. 6 kloc, no unsafe in shipped src, no build script, no IO - parses a caller-supplied string. Well-established (RazrFalcon). Same review as recorded in skyllc-ai/docenta; here a dev-dependency of uffs-update, parsing the repository's own manifests."
+
 [[audits.rustc-hash]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"

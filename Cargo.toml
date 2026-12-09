@@ -384,9 +384,8 @@ zstd = { version = "0.14.3", features = ["zstdmt"] }
 criterion = "0.8.2"
 proptest = "1.12.0"
 assert_cmd = "2.2.2"
-# Strict parse of the Windows manifests in a test; the version polars already
-# brings in.
-quick-xml = "0.39.4"
+# Strict parse of the Windows manifests in a test.
+roxmltree = "0.20.0"
 tempfile = "3.27.0"
 
 # ═══════════════════════════════════════════════════════════════════════════════

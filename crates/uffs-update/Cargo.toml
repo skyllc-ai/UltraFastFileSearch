@@ -56,9 +56,8 @@ uffs-winsvc.workspace = true
 sysinfo.workspace = true
 
 [dev-dependencies]
-# Strict XML parse of the Windows manifests (`tests/manifests.rs`). Already in
-# the lock through polars.
-quick-xml.workspace = true
+# Strict XML parse of the Windows manifests (`tests/manifests.rs`).
+roxmltree.workspace = true
 tempfile.workspace = true
 
 # Embed `app.manifest` (asInvoker) into uffs-update.exe on Windows MSVC so the
