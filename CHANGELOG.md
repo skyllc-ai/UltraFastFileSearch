@@ -39,6 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - mcp: the server instructions and cookbook state the search cap the tool enforces (100, not 500) and what `whole_word` does
 - scripts: the readiness and benchmark scripts call `uffs --daemon status -v` instead of the removed `--daemon stats`
 - docs: five broken links (README, release-automation flow, benchmark archive) found by the new gate
+- update: one updater at a time, held by an OS file lock (`update.lock`) that ends with its process, so a recycled PID no longer blocks the recovery of an interrupted update, and two recoveries, or a recovery and an update, cannot run at once
+- update: recovery names the components that did not restart (`uffs --update recover` then exits non-zero, `repair` reports a failure) instead of reporting success
+- update: an unreadable journal is an error, not "nothing to do", and an update does not overwrite an unfinished one; the journal is flushed to disk before it replaces the last one
+- update: recovery can roll back `uffs-update.exe` while running from it (Windows does not delete a running image)
+- update: a run whose rollback did not finish keeps its journal for the next recovery, and a service that will not stop aborts the update with the others restarted
+- update: `repair` leaves the `.bak` files alone while an update is running, interrupted or unreadable
+- update: the watchdog is stopped only if its recorded PID is still a watchdog, and is not started twice
 
 ## [0.6.47] - 2026-11-10
 

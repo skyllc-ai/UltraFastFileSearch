@@ -48,7 +48,13 @@ uffs --update bins
 
 Updates are **journaled**: every file transition is an atomic rename with a
 `.bak` kept until the new image passes a smoke test, so a crash at any point
-leaves a recoverable state and never a half-written binary.
+leaves a recoverable state and never a half-written binary. The next `uffs`
+command finishes or rolls back an interrupted update in the background; the
+next `uffs --update` does so first, before it updates. One update or recovery
+runs at a time: a second one says so and stops. If a component does not restart
+after a recovery, `uffs --update recover` names it and exits non-zero. A journal
+that exists but cannot be read stops updates too, and the message says where it
+is and how to clear it.
 
 ## Commands
 

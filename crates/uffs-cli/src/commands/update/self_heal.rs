@@ -3,7 +3,8 @@
 
 //! Phase H self-heal trigger (design §19.4).
 //!
-//! On every `uffs` invocation, if a **live** update journal is present —
+//! On every `uffs` invocation but `--update` (which recovers in the
+//! foreground, see [`settle`]), if a **live** update journal is present —
 //! meaning an update is in-flight or was interrupted by a crash, kill, or
 //! power loss — spawn the `uffs-update recover` helper to deterministically
 //! finish it (roll forward past the commit point, else roll back) and bring
@@ -56,10 +57,22 @@ pub(crate) fn trigger() {
 /// Fails if the `uffs-update` helper cannot be located or it exits non-zero.
 #[expect(clippy::print_stdout, reason = "CLI user-facing output")]
 pub(crate) fn run_foreground() -> Result<()> {
+    if !settle()? {
+        println!("No in-flight update journal found — nothing to recover.");
+    }
+    Ok(())
+}
+
+/// Finish or undo an interrupted update, if there is one, and wait for it.
+/// `false` when there was no live journal.
+///
+/// # Errors
+///
+/// As [`run_foreground`].
+pub(crate) fn settle() -> Result<bool> {
     let journal = snapshot::update_dir().join(LIVE_JOURNAL);
     if !journal.exists() {
-        println!("No in-flight update journal found — nothing to recover.");
-        return Ok(());
+        return Ok(false);
     }
     let helper = find_helper()?;
     let status = Command::new(&helper)
@@ -71,5 +84,5 @@ pub(crate) fn run_foreground() -> Result<()> {
     if !status.success() {
         bail!("uffs-update recover failed (exit {:?})", status.code());
     }
-    Ok(())
+    Ok(true)
 }

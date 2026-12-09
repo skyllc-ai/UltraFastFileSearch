@@ -3,9 +3,9 @@
 
 //! The update **journal** — the crash-consistency spine (design §19.2/19.3).
 //!
-//! A single JSON file, updated **atomically** (write a `.tmp`, then
-//! `rename` over the target — `std::fs::rename` replaces atomically on
-//! both Windows and Unix) at *every* state transition. It is both the
+//! A single JSON file, updated **atomically** (write a `.tmp`, flush it to
+//! disk, then `rename` over the target — `std::fs::rename` replaces atomically
+//! on both Windows and Unix) at *every* state transition. It is both the
 //! recovery substrate (Phase H reads it to finish-or-undo an interrupted
 //! run) and the audit trail (`--status`).
 //!
@@ -14,6 +14,7 @@
 //! recover phases drive it. Keeping it side-effect-free (besides its own
 //! file) makes the invariants in §19.0 unit-testable.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -59,6 +60,16 @@ impl UpdateState {
     /// Phase H to do.
     pub(crate) const fn is_terminal(self) -> bool {
         matches!(self, Self::Done | Self::Aborted)
+    }
+
+    /// `true` while the installed binaries are the ones the run found: before
+    /// the first swap, or after a rollback that finished. A run that fails in
+    /// any other state must keep its journal for Phase H.
+    pub(crate) const fn install_is_original(self) -> bool {
+        matches!(
+            self,
+            Self::Init | Self::PreflightOk | Self::Acquired | Self::Quiesced | Self::RolledBack
+        )
     }
 }
 
@@ -122,8 +133,13 @@ pub(crate) struct Journal {
     pub(crate) update_id: String,
     /// When the run started (unix seconds).
     pub(crate) started_unix: u64,
-    /// PID that owns the run — used by Phase H to detect a dead owner.
+    /// PID that owns the run.
     pub(crate) owner_pid: u32,
+    /// Whether the owner holds the updater lock while it runs (§19.11). Absent
+    /// from a journal a release before the lock wrote, which Phase H can judge
+    /// by `owner_pid` only.
+    #[serde(default)]
+    pub(crate) owner_holds_lock: bool,
     /// Whether the run is elevated (broker step needs it).
     pub(crate) elevated: bool,
     /// Version before the update.
@@ -170,6 +186,7 @@ impl Journal {
             update_id: format!("{started_unix:x}-{}", std::process::id()),
             started_unix,
             owner_pid: std::process::id(),
+            owner_holds_lock: true,
             elevated: false,
             from_version: from_version.to_owned(),
             to_version: to_version.to_owned(),
@@ -185,22 +202,50 @@ impl Journal {
         }
     }
 
-    /// Load a journal from `path` (Phase H).
+    /// Load the journal at `path` (Phase H); `None` when there is none.
     ///
     /// # Errors
     ///
-    /// Fails if the file is missing or not valid journal JSON.
-    pub(crate) fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading journal {}", path.display()))?;
-        let mut journal: Self = serde_json::from_str(&text)
-            .with_context(|| format!("parsing journal {}", path.display()))?;
+    /// The file is there but cannot be read or is not valid journal JSON.
+    /// That is not an absent journal: an interrupted update may lie behind it.
+    pub(crate) fn load(path: &Path) -> Result<Option<Self>> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(err).with_context(|| Self::unreadable("reading", path));
+            }
+        };
+        let mut journal: Self =
+            serde_json::from_str(&text).with_context(|| Self::unreadable("parsing", path))?;
         journal.path = path.to_path_buf();
-        Ok(journal)
+        Ok(Some(journal))
     }
 
-    /// Atomically persist the journal (write `.tmp`, then `rename` over
-    /// the target — never leaves a torn file, INV-2).
+    /// What failed on an unreadable journal, and what the operator can do.
+    fn unreadable(step: &str, path: &Path) -> String {
+        format!(
+            "{step} the update journal {path}: an interrupted update may be behind it. \
+             A `.bak` file beside a UFFS binary is that binary's previous version. Once \
+             the installed binaries run, delete the journal to clear this",
+            path = path.display()
+        )
+    }
+
+    /// Take over an interrupted run: this process owns it from here on.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the persistence failure.
+    pub(crate) fn claim(&mut self) -> Result<()> {
+        self.owner_pid = std::process::id();
+        self.owner_holds_lock = true;
+        self.transition(self.state, "recover.claimed")
+    }
+
+    /// Atomically persist the journal (write `.tmp`, flush it to disk, then
+    /// `rename` over the target — never leaves a torn file, INV-2). Without
+    /// the flush a power loss can leave the new name on unwritten data.
     ///
     /// # Errors
     ///
@@ -212,7 +257,12 @@ impl Journal {
         }
         let body = serde_json::to_string_pretty(self).context("serialising journal")?;
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, body).with_context(|| format!("writing {}", tmp.display()))?;
+        let mut file =
+            std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        file.write_all(body.as_bytes())
+            .and_then(|()| file.sync_all())
+            .with_context(|| format!("writing {}", tmp.display()))?;
+        drop(file); // Windows cannot rename over a target from an open file
         std::fs::rename(&tmp, &self.path)
             .with_context(|| format!("renaming {} → {}", tmp.display(), self.path.display()))?;
         Ok(())
@@ -222,11 +272,21 @@ impl Journal {
     /// sibling `journal.json.last` (overwriting any prior). This keeps an
     /// audit copy while freeing the live path as the unambiguous
     /// "an update is in-flight or crashed" signal that the CLI self-heal
-    /// trigger checks (§19.4). Best-effort — a failure to archive is not
-    /// fatal to an already-completed update.
-    pub(crate) fn archive(&self) {
+    /// trigger checks (§19.4).
+    ///
+    /// # Errors
+    ///
+    /// The rename failed. The journal is terminal by then, so the next
+    /// recovery archives it.
+    pub(crate) fn archive(&self) -> Result<()> {
         let dest = self.path.with_extension("json.last");
-        let _archived = std::fs::rename(&self.path, &dest);
+        std::fs::rename(&self.path, &dest).with_context(|| {
+            format!(
+                "archiving the finished journal {} → {}",
+                self.path.display(),
+                dest.display()
+            )
+        })
     }
 
     /// Record an event, transition to `state`, and persist atomically.
@@ -280,12 +340,6 @@ impl Journal {
             }
         }
     }
-
-    /// `true` when this journal describes an interrupted run that Phase H
-    /// should finish or undo: not terminal **and** its owner is gone.
-    pub(crate) const fn needs_recovery(&self, owner_alive: bool) -> bool {
-        !self.state.is_terminal() && !owner_alive
-    }
 }
 
 /// Seconds since the Unix epoch (0 if the clock predates it).
@@ -334,7 +388,7 @@ mod tests {
         );
         journal.save().expect("save");
 
-        let loaded = Journal::load(&path).expect("load");
+        let loaded = Journal::load(&path).expect("load").expect("present");
         assert_eq!(loaded.state, UpdateState::Acquired);
         assert_eq!(loaded.from_version, "0.6.1");
         let binary = loaded
@@ -364,17 +418,31 @@ mod tests {
     }
 
     #[test]
-    fn needs_recovery_only_when_interrupted_and_owner_dead() {
-        let path = temp_path("recover");
-        let mut journal = sample(path);
-        journal.state = UpdateState::Swapping;
-        // owner alive → defer, don't recover
-        assert!(!journal.needs_recovery(true));
-        // owner dead + non-terminal → recover
-        assert!(journal.needs_recovery(false));
-        // terminal → never recover
-        journal.state = UpdateState::Done;
-        assert!(!journal.needs_recovery(false));
+    fn a_missing_journal_is_none_and_a_corrupt_one_is_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("journal.json");
+        assert!(Journal::load(&path).expect("absent").is_none());
+        for torn in ["", "{ \"update_id\": \"abc\"", "\0\0\0\0"] {
+            std::fs::write(&path, torn).expect("write");
+            let err = Journal::load(&path).expect_err("torn journal");
+            assert!(err.to_string().contains("interrupted update"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_journal_from_before_the_lock_does_not_claim_to_hold_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("journal.json");
+        let journal = sample(path.clone());
+        assert!(journal.owner_holds_lock, "a new journal's owner holds it");
+        let mut json = serde_json::to_value(&journal).expect("json");
+        json.as_object_mut()
+            .expect("object")
+            .remove("owner_holds_lock")
+            .expect("field was there");
+        std::fs::write(&path, json.to_string()).expect("write");
+        let loaded = Journal::load(&path).expect("load").expect("present");
+        assert!(!loaded.owner_holds_lock);
     }
 
     #[test]
@@ -391,7 +459,7 @@ mod tests {
         let journal = sample(path.clone());
         journal.save().expect("save");
         assert!(path.exists(), "live journal should exist before archive");
-        journal.archive();
+        journal.archive().expect("archive");
         assert!(!path.exists(), "live journal must be gone after archive");
         let last = path.with_extension("json.last");
         assert!(last.exists(), "audit copy must exist after archive");

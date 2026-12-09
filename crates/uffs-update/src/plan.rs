@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
+use crate::proc;
+
 /// Snapshot binary stem for the Access Broker (`uffs-broker.exe`).
 const BROKER_STEM: &str = "uffs-broker";
 /// Snapshot running-component name for the Access Broker (vs. its binary stem).
@@ -60,9 +62,8 @@ pub(crate) struct SnapBinary {
 pub(crate) struct SnapRunning {
     /// Component kind: `daemon` / `broker` / `mcp`.
     pub(crate) component: String,
-    /// OS process id at snapshot time. The doctor probes its liveness;
-    /// quiesce/restore act via the PID file + native SCM (`uffs-winsvc`) +
-    /// the captured command line, never this (stale-by-restart) raw pid.
+    /// OS process id at snapshot time, stale once the process restarts. Ask
+    /// [`Self::is_running`], which also checks whose PID it is now.
     pub(crate) pid: u32,
     /// Image path.
     #[serde(default)]
@@ -70,6 +71,32 @@ pub(crate) struct SnapRunning {
     /// Exact launch command line (the restart recipe).
     #[serde(default)]
     pub(crate) command_line: Option<String>,
+}
+
+impl SnapRunning {
+    /// Image stem of this component's program, if it is one we know.
+    fn stem(&self) -> Option<&'static str> {
+        match self.component.as_str() {
+            "daemon" => Some("uffsd"),
+            BROKER_COMPONENT => Some(BROKER_STEM),
+            "mcp" => Some("uffsmcp"),
+            "watchdog" => Some("uffs-watchdog"),
+            _ => None,
+        }
+    }
+
+    /// `true` while the recorded PID is still this component's program, not
+    /// another one the OS has given the PID to since.
+    pub(crate) fn is_running(&self) -> bool {
+        self.stem()
+            .is_some_and(|stem| proc::is_running(self.pid, stem))
+    }
+
+    /// `true` while any process runs this component's image.
+    pub(crate) fn is_image_running(&self) -> bool {
+        self.stem()
+            .is_some_and(|stem| proc::is_image_running(stem, self.image_path.as_deref()))
+    }
 }
 
 impl Snapshot {

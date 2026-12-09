@@ -1,78 +1,109 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2025-2026 SKY, LLC.
 
-//! Native process liveness — "is this PID still alive?".
+//! Process identity: "is this PID still the program we recorded?".
 //!
-//! Used by Phase H (§19.4) to decide whether a journal's owning updater
-//! is gone (→ recover) or still running (→ defer). Native Win32 / POSIX
-//! so it is **version-independent** on every Windows (7/10/11) and Unix —
-//! no `tasklist` / `kill` shell-out, which we deliberately avoid.
+//! A PID alone never answers that: once its process is gone the OS hands the
+//! number to an unrelated one. Every question asked here therefore names the
+//! program it expects to find behind the PID.
 
-/// Windows sentinel exit code reported for a still-running process.
-#[cfg(windows)]
-const STILL_ACTIVE_CODE: u32 = 259;
+use std::path::Path;
 
-/// `true` if a process with `pid` currently exists.
-#[cfg(windows)]
-#[must_use]
-pub(crate) fn is_alive(pid: u32) -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+use sysinfo::{
+    Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
+};
 
-    // SAFETY: `OpenProcess` is a documented Win32 call; a query-only mask
-    // and a plain pid. It returns `Err` for a non-existent process.
-    #[expect(unsafe_code, reason = "Win32 FFI — OpenProcess")]
-    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
-        return false;
-    };
-    if handle.is_invalid() {
-        return false;
-    }
-
-    let mut code: u32 = 0;
-    // SAFETY: `handle` is a valid process handle from `OpenProcess`;
-    // `code` is a valid writable `u32`.
-    #[expect(unsafe_code, reason = "Win32 FFI — GetExitCodeProcess")]
-    let queried = unsafe { GetExitCodeProcess(handle, core::ptr::from_mut(&mut code)) }.is_ok();
-
-    // SAFETY: `handle` came from `OpenProcess` and is closed exactly once.
-    #[expect(unsafe_code, reason = "Win32 FFI — CloseHandle")]
-    let _closed = unsafe { CloseHandle(handle) };
-
-    queried && code == STILL_ACTIVE_CODE
+/// `true` if `pid` is a live process whose image name starts with `stem`.
+///
+/// A prefix, not the exact file name: the name carries `.exe` on Windows, and
+/// an updater that replaced its own image runs from `uffs-update.exe.bak`
+/// (§19.7). A process that has exited but was not reaped yet is not running.
+pub(crate) fn is_running(pid: u32, stem: &str) -> bool {
+    let target = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system
+        .process(target)
+        .is_some_and(|process| runs(process, stem))
 }
 
-/// `true` if a process with `pid` currently exists.
-///
-/// Uses `kill(pid, 0)` — signal 0 delivers nothing, it only probes
-/// existence. The journal owner is always a prior same-user `uffs-update`,
-/// so a permission error can't arise; any non-zero result means gone.
-#[cfg(unix)]
-#[must_use]
-pub(crate) fn is_alive(pid: u32) -> bool {
-    let Ok(signed_pid) = i32::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: `kill` with signal 0 performs no signal delivery; the pid is
-    // a plain integer.
-    #[expect(unsafe_code, reason = "POSIX FFI — kill(pid, 0) existence probe")]
-    let result = unsafe { libc::kill(signed_pid, 0) };
-    result == 0
+/// `true` if any live process runs `stem` from `image` (from anywhere when the
+/// image path is not known).
+pub(crate) fn is_image_running(stem: &str, image: Option<&Path>) -> bool {
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    system.processes().values().any(|process| {
+        runs(process, stem) && image.is_none_or(|wanted| process.exe() == Some(wanted))
+    })
+}
+
+/// `true` if `process` is live and its image name starts with `stem`.
+fn runs(process: &Process, stem: &str) -> bool {
+    !matches!(
+        process.status(),
+        ProcessStatus::Zombie | ProcessStatus::Dead
+    ) && process
+        .name()
+        .to_ascii_lowercase()
+        .as_encoded_bytes()
+        .starts_with(stem.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_alive;
+    use std::path::Path;
+
+    use super::{is_image_running, is_running};
+
+    /// Image stem of this test binary (`uffs_update-<hash>`).
+    const TEST_STEM: &str = "uffs_update";
 
     #[test]
-    fn current_process_is_alive() {
-        assert!(is_alive(std::process::id()));
+    fn current_process_is_running_under_its_own_name() {
+        assert!(is_running(std::process::id(), TEST_STEM));
     }
 
     #[test]
-    fn improbable_pid_is_dead() {
-        assert!(!is_alive(u32::MAX));
+    fn a_live_pid_of_another_program_is_not_the_one_we_recorded() {
+        assert!(!is_running(std::process::id(), "uffs-watchdog"));
+    }
+
+    #[test]
+    fn a_running_image_is_found_by_its_path() {
+        let exe = std::env::current_exe().expect("self");
+        assert!(is_image_running(TEST_STEM, Some(&exe)));
+        assert!(is_image_running(TEST_STEM, None));
+        assert!(!is_image_running(
+            TEST_STEM,
+            Some(Path::new("/nowhere/uffs_update"))
+        ));
+    }
+
+    #[test]
+    fn improbable_pid_is_not_running() {
+        assert!(!is_running(u32::MAX, TEST_STEM));
+    }
+
+    #[test]
+    fn an_exited_child_that_was_not_reaped_is_not_running() {
+        let mut child = std::process::Command::new(std::env::current_exe().expect("self"))
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn");
+        let pid = child.id();
+        let gone = crate::quiesce::wait_until(core::time::Duration::from_secs(20), || {
+            !is_running(pid, TEST_STEM)
+        });
+        child.wait().expect("reap");
+        assert!(gone, "an exited child must not count as running");
     }
 }

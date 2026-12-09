@@ -4701,14 +4701,14 @@ version = "0.6.47"
 dependencies = [
  "anyhow",
  "dirs-next",
- "libc",
  "serde",
  "serde_json",
+ "sysinfo",
+ "tempfile",
  "uffs-broker-protocol",
  "uffs-fetch",
  "uffs-version",
  "uffs-winsvc",
- "windows",
  "winresource",
 ]
 

@@ -51,13 +51,12 @@ uffs-broker-protocol.workspace = true
 # quiesce/restore logic compiles everywhere without `sc.exe` text parsing.
 uffs-winsvc.workspace = true
 
-# Native owner-PID liveness for Phase H (no fragile `tasklist`/`kill`
-# shell-outs). Already in the lock → cargo-vet stays green.
-[target.'cfg(windows)'.dependencies]
-windows.workspace = true
+# Which program is behind a PID (`proc`): the OS recycles PIDs, so liveness
+# alone identifies nothing. Already in the lock through polars.
+sysinfo.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+[dev-dependencies]
+tempfile.workspace = true
 
 # Embed `app.manifest` (asInvoker) into uffs-update.exe on Windows MSVC so the
 # "update" name doesn't trip Installer Detection → forced UAC (os error 740).

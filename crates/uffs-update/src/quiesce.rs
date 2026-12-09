@@ -159,6 +159,11 @@ fn stop_mcp(running: &SnapRunning) -> Result<()> {
 /// When the stop command cannot be run, or the process outlives
 /// [`STOP_TIMEOUT`].
 fn stop_watchdog(running: &SnapRunning) -> Result<()> {
+    // The snapshot predates the download: a watchdog that exited since may
+    // have left its pid to a process that is not ours to kill.
+    if !running.is_running() {
+        return Ok(());
+    }
     let pid = running.pid.to_string();
     let mut command = if cfg!(windows) {
         let mut taskkill = Command::new("taskkill");
@@ -172,7 +177,7 @@ fn stop_watchdog(running: &SnapRunning) -> Result<()> {
     command
         .status()
         .with_context(|| format!("stopping the watchdog (pid {pid})"))?;
-    if wait_until(STOP_TIMEOUT, || !crate::proc::is_alive(running.pid)) {
+    if wait_until(STOP_TIMEOUT, || !running.is_running()) {
         Ok(())
     } else {
         bail!("the watchdog (pid {pid}) did not stop within {STOP_TIMEOUT:?}")

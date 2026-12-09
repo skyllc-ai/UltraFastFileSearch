@@ -16,6 +16,7 @@ mod acquire;
 mod apply;
 mod doctor;
 mod journal;
+mod lock;
 mod orchestrate;
 mod plan;
 mod proc;
@@ -25,7 +26,7 @@ mod restore;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 // HTTP fetch + SHA-256 verify live in the shared `uffs-fetch` lib
 // (extracted from this crate); the updater supplies its own user-agent
 // and byte-cap policy via `USER_AGENT` / `MAX_ASSET_BYTES` below.
@@ -95,23 +96,52 @@ fn sweep_self_backups_if_idle(update_dir: &Path) {
     }
 }
 
-/// Parse the `apply` flags and run the full journal-driven flow:
-/// quiesce → backup/swap/smoke → commit → restore → prune. On any
-/// pre-commit failure the binaries are rolled back **and** the stopped
-/// services are restarted (INV-1: never leave a service down).
-#[expect(clippy::print_stdout, reason = "CLI user-facing output")]
+/// Parse the `apply` flags and run the update as the only updater (§19.11).
 fn run_apply(args: &[String]) -> Result<()> {
     let snapshot_path = PathBuf::from(required(flag(args, "--snapshot"), "--snapshot <path>")?);
     let stage = PathBuf::from(required(flag(args, "--stage"), "--stage <dir>")?);
     let update_dir = stage
         .parent()
         .map_or_else(|| stage.clone(), Path::to_path_buf);
+    let journal_path = update_dir.join("journal.json");
+    lock::with_update_lock(&journal_path, || {
+        refuse_over_unfinished(&journal_path)?;
+        apply_update(&snapshot_path, &stage, &update_dir, journal_path.clone())
+    })?
+    .context("another update or recovery is in progress; run this again when it is done")
+}
 
+/// Refuse to start an update over one that is not finished: its journal is
+/// the only record of what there is to restore.
+fn refuse_over_unfinished(journal_path: &Path) -> Result<()> {
+    let Some(existing) = journal::Journal::load(journal_path)? else {
+        return Ok(());
+    };
+    match recover::pending_under_lock(&existing, recover::UPDATER_STEM) {
+        recover::Pending::Nothing => Ok(()),
+        recover::Pending::InProgress => bail!("another update is in progress"),
+        recover::Pending::Interrupted => bail!(
+            "an earlier update was interrupted; run `uffs --update recover`, then update again"
+        ),
+    }
+}
+
+/// The full journal-driven flow: quiesce → backup/swap/smoke → commit →
+/// restore → prune. On any pre-commit failure the binaries are rolled back
+/// **and** the stopped services are restarted (INV-1: never leave a service
+/// down).
+#[expect(clippy::print_stdout, reason = "CLI user-facing output")]
+fn apply_update(
+    snapshot_path: &Path,
+    stage: &Path,
+    update_dir: &Path,
+    journal_path: PathBuf,
+) -> Result<()> {
     // R4: reclaim any prior self-replacement's leftover `.bak` before we
     // begin (no live journal yet for this run).
-    sweep_self_backups_if_idle(&update_dir);
+    sweep_self_backups_if_idle(update_dir);
 
-    let mut snapshot = plan::Snapshot::load(&snapshot_path)?;
+    let mut snapshot = plan::Snapshot::load(snapshot_path)?;
 
     // A non-elevated apply skips the Access Broker ONLY when it is a *running*
     // LocalSystem service: we can neither stop (to unlock its `.exe`) nor
@@ -138,7 +168,6 @@ fn run_apply(args: &[String]) -> Result<()> {
     };
 
     let backup_dir = update_dir.join(format!("backup-{}", std::process::id()));
-    let journal_path = update_dir.join("journal.json");
     let mut journal = orchestrate::journal_from_snapshot(journal_path, &snapshot, backup_dir);
     // Record the snapshot so Phase H can restore service state on recovery.
     journal.snapshot_ref = Some(snapshot_path.display().to_string());
@@ -157,28 +186,22 @@ fn run_apply(args: &[String]) -> Result<()> {
     // Pre-flight BEFORE touching any service: prove every staged binary
     // is present and every target dir is writable. A failure here is
     // zero-downtime — nothing is quiesced or swapped yet (§19, Phase D).
-    if let Err(err) = orchestrate::preflight(&journal, &stage) {
+    if let Err(err) = orchestrate::preflight(&journal, stage) {
         journal.transition(journal::UpdateState::Aborted, "preflight.failed")?;
-        journal.archive();
+        journal.archive()?;
         return Err(err);
     }
     journal.transition(journal::UpdateState::PreflightOk, "preflight.ok")?;
 
-    // Stop the resident services so their files unlock.
-    quiesce::quiesce(&mut journal, &snapshot)?;
-
-    // Swap + smoke + commit; on failure the binaries are already rolled
-    // back — now restart the services we stopped (INV-1) and abort.
-    if let Err(err) = orchestrate::apply_all(&mut journal, &stage, |target| {
-        apply::smoke_ok(target, orchestrate::SMOKE_ARG)
-    }) {
-        let failed = restore::restore(&snapshot);
-        journal.transition(
-            journal::UpdateState::Aborted,
-            &format!("apply.aborted; restart_failed=[{}]", failed.join(", ")),
-        )?;
-        journal.archive();
-        return Err(err);
+    // Stop the resident services so their files unlock, then swap + smoke +
+    // commit.
+    let applied = quiesce::quiesce(&mut journal, &snapshot).and_then(|()| {
+        orchestrate::apply_all(&mut journal, stage, |target| {
+            apply::smoke_ok(target, orchestrate::SMOKE_ARG)
+        })
+    });
+    if let Err(err) = applied {
+        return Err(recover::abort(&mut journal, &snapshot, err));
     }
 
     // Committed: relaunch services into the new binaries.
@@ -209,8 +232,10 @@ fn run_apply(args: &[String]) -> Result<()> {
 
     orchestrate::prune_all(&journal);
     journal.transition(journal::UpdateState::Done, "apply.done")?;
-    journal.archive();
     println!("Applied + committed → {}", journal.to_version);
+    if let Err(err) = journal.archive() {
+        println!("note: {err:#}");
+    }
     // Only warn when nothing else will refresh the broker. If it lives in a
     // WinGet-delegated root, the caller's `winget upgrade` + service cycle
     // brings it to the new version, so this hint would contradict reality.
@@ -231,14 +256,15 @@ fn run_apply(args: &[String]) -> Result<()> {
 #[expect(clippy::print_stdout, reason = "CLI user-facing output")]
 fn run_recover(args: &[String]) -> Result<()> {
     let journal_path = PathBuf::from(required(flag(args, "--journal"), "--journal <path>")?);
-    let message = match recover::recover(&journal_path)? {
-        recover::Recovery::NothingToDo => "nothing to do",
-        recover::Recovery::InProgress => "another update is in progress (owner alive)",
-        recover::Recovery::RolledForward => "interrupted update resumed → completed",
-        recover::Recovery::RolledBack => "interrupted update rolled back to the previous version",
-    };
-    println!("recover: {message}");
-    Ok(())
+    let outcome = recover::recover(&journal_path)?;
+    println!("recover: {outcome}");
+    if outcome.still_down().is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "the binaries are recovered, but these components did not restart: {}",
+        outcome.still_down().join(", ")
+    )
 }
 
 /// Default upstream repository for self-update artifacts.

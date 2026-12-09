@@ -362,6 +362,11 @@ hostname = "0.4.2"
 # gracefully on Linux CI runners.  Kept at workspace scope for consistency
 # if any other crate starts tuning parallelism.
 num_cpus = "1.17.0"
+# Process lookup by PID (`uffs-update`): which program runs behind it.
+# `system` only; the version polars already brings in.
+sysinfo = { version = "0.39.6", default-features = false, features = [
+  "system",
+] }
 # Random unique identifiers.  Only the `v4` (random) feature is enabled
 # workspace-wide; consumers that need v1/v5/v7 etc. re-add the feature.
 uuid = { version = "1.29.2", features = ["v4"] }

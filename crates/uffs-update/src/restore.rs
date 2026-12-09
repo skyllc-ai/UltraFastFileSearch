@@ -41,6 +41,11 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Vec<String> {
     failed
 }
 
+/// Journal event for `step`, with the components that failed to restart.
+pub(crate) fn event(step: &str, failed: &[String]) -> String {
+    format!("{step}; restart_failed=[{}]", failed.join(", "))
+}
+
 /// Start one component; `true` on (best-effort) success.
 fn start_component(component: &str, running: &SnapRunning) -> bool {
     match component {
@@ -55,9 +60,10 @@ fn start_component(component: &str, running: &SnapRunning) -> bool {
         // binary (`uffs-mcp-http`), never captured here — detection scans only
         // for `uffsmcp`.
         "mcp" => true,
-        // The watchdog has no ready signal of its own: a spawned process is
-        // up.
-        "watchdog" => start_from_command_line(running, || true),
+        // Nothing stops a second watchdog from starting beside the first, so
+        // one that is up stays the only one. It has no ready signal of its
+        // own: a spawned process is up.
+        "watchdog" => running.is_image_running() || start_from_command_line(running, || true),
         _ => false,
     }
 }

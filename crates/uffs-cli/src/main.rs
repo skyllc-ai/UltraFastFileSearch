@@ -78,9 +78,12 @@ fn run() -> Result<()> {
 
     // Phase H self-heal: if a prior update crashed mid-flight, finish or
     // roll it back in the background. Costs one `stat` in steady state.
-    commands::update::maybe_self_heal();
-
+    // `--update` does it itself, in the foreground: a background recovery
+    // would hold the updater lock against it.
     let first = raw_args.get(1).map_or("", String::as_str);
+    if dispatch::Command::from_token(first) != Some(dispatch::Command::Update) {
+        commands::update::maybe_self_heal();
+    }
 
     // Bare `--` separator → force a search of everything after it (the escape
     // hatch for a pattern that literally begins with `--`).
