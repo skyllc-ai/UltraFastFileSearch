@@ -160,6 +160,7 @@ and `.github/workflows/tier-2.yml` (all as of commit `185ed8825`).
 | `reuse lint` (SPDX) | ✅ optional | ✅ optional | — | — |
 | `doc-links` (Markdown links + anchors) | ✅ | ✅ | — | — |
 | `manual-joins` (the user manual joins into one document) | ✅ | ✅ | — | — |
+| `release-scripts` (packing, checksums and macOS signing scripts against stand-ins) | — | ✅ | — | — |
 | CodeQL Rust SAST | — | — | `codeql.yml` on PR | — |
 | `cargo llvm-cov` | — | — | — | ✅ |
 | `cargo udeps` | — | — | — | ✅ |

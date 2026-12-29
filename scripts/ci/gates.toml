@@ -873,6 +873,30 @@ md2html, no browser).  `--self-test` runs the script's own cases
 """
 
 [[gate]]
+id = "release-scripts"
+label = "Release scripts (packing, checksums, macOS signing) pass their tests"
+command = ["bash", "scripts/release/test_sign_macos.sh"]
+tiers = ["pre-push"]
+gate_when = "always"
+hard = true
+tool = "bash"
+expected_runtime_secs = 80
+bucket = "bg"
+order = 67
+notes = """
+`scripts/release/` holds what a release runs outside Cargo: the checksum
+lists (`checksums.sh`, every release), the reproducible macOS archives
+(`pack_zip.sh`) and the second stage on the owner's Mac
+(`sign_macos.sh`, `notes_signed_macos.py`) when LANE_CODESIGN is on.
+None of it runs before a release does, so this gate runs their cases
+against stand-ins for gh, codesign, notarytool, stapler and Gatekeeper
+(no keychain, nothing on GitHub), and checks that the notes release.yml
+writes still hold the two sentences a signed release rewrites.  In the
+background bucket: about 80 s beside the Cargo gates, none added to the
+push.  Pre-push only (too slow for a commit).
+"""
+
+[[gate]]
 id = "taplo"
 label = "taplo TOML format check (staged scope)"
 command = ["taplo", "fmt", "--check", "{{STAGED_TOML}}"]
