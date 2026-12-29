@@ -13,6 +13,7 @@
 //! such as `BA` or `LA`).
 
 use core::ffi::c_void;
+use core::ptr::NonNull;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::Path;
@@ -103,28 +104,36 @@ unsafe fn sid_string(sid: PSID) -> String {
 /// access-denied ACEs, for the duration of the call, and `index` must be
 /// below its ACE count.
 #[expect(unsafe_code, reason = "Win32 FFI — read one ACE, test support")]
-unsafe fn ace_at(dacl: *const ACL, index: u32) -> Ace {
+unsafe fn ace_at(dacl: NonNull<ACL>, index: u32) -> Ace {
     let mut raw: *mut c_void = core::ptr::null_mut();
     // SAFETY: the caller guarantees `dacl` is valid and `index` in range;
     // `&raw mut raw` receives a pointer into the ACL.
-    let found = unsafe { GetAce(dacl, index, &raw mut raw) };
+    let found = unsafe { GetAce(dacl.as_ptr(), index, &raw mut raw) };
     found.expect("GetAce");
-    let ace = raw.cast::<ACCESS_ALLOWED_ACE>();
-    // SAFETY: `GetAce` returned a pointer to a whole ACE, and every ACE
-    // starts with an `ACE_HEADER`.
-    let header = unsafe { (*ace).Header };
+    // A call that reports success and leaves the pointer null fails the
+    // test here; nothing below reads through a pointer that may be null.
+    let entry = NonNull::new(raw.cast::<ACCESS_ALLOWED_ACE>()).expect("GetAce set the entry");
+    // SAFETY: `GetAce` returned a pointer to a whole ACE inside the ACL the
+    // caller keeps alive; ACEs are DWORD-aligned, and every ACE starts with
+    // an `ACE_HEADER`, which is all that is read before the type check.
+    let ace = unsafe { entry.as_ref() };
+    let header = ace.Header;
     assert!(
         header.AceType == ACCESS_ALLOWED || header.AceType == ACCESS_DENIED,
         "unexpected ACE type {}",
         header.AceType
     );
-    // SAFETY: allowed and denied ACEs share the `ACCESS_ALLOWED_ACE` layout
-    // (checked just above).
-    let mask = unsafe { (*ace).Mask };
+    // Allowed and denied ACEs share the `ACCESS_ALLOWED_ACE` layout (checked
+    // just above), so the mask and the trustee SID are where it says.
+    let mask = ace.Mask;
     // SAFETY: the trustee SID starts at the `SidStart` field and lies
-    // inside the ACE.
+    // inside the ACE.  The address is taken from the pointer `GetAce`
+    // returned, not from `ace`: the SID is longer than the `SidStart` field
+    // the reference covers.
     let sid_start = unsafe {
-        raw.cast::<u8>()
+        entry
+            .as_ptr()
+            .cast::<u8>()
             .add(core::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart))
     };
     // SAFETY: `sid_start` points at the ACE's SID, valid while the ACL is.
@@ -144,9 +153,9 @@ unsafe fn ace_at(dacl: *const ACL, index: u32) -> Ace {
 /// `dacl` must point to a valid ACL that holds only access-allowed and
 /// access-denied ACEs, for the duration of the call.
 #[expect(unsafe_code, reason = "Win32 FFI — walk an ACL, test support")]
-unsafe fn aces_of(dacl: *const ACL) -> Vec<Ace> {
+unsafe fn aces_of(dacl: NonNull<ACL>) -> Vec<Ace> {
     // SAFETY: the caller guarantees `dacl` points to a valid ACL header.
-    let count = unsafe { (*dacl).AceCount };
+    let count = unsafe { dacl.as_ref() }.AceCount;
     (0..u32::from(count))
         .map(|index| {
             // SAFETY: `dacl` is valid per the caller and `index` is below
@@ -160,10 +169,10 @@ unsafe fn aces_of(dacl: *const ACL) -> Vec<Ace> {
 #[expect(unsafe_code, reason = "Win32 FFI — read a file DACL, test support")]
 pub(crate) fn file_dacl(path: &Path) -> Vec<Ace> {
     let wide_path = wide(path.as_os_str());
-    let mut dacl: *mut ACL = core::ptr::null_mut();
+    let mut raw_dacl: *mut ACL = core::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: `wide_path` is null-terminated and outlives the call; both
-    // out-pointers are valid. `descriptor` owns the memory `dacl` points
+    // out-pointers are valid. `descriptor` owns the memory `raw_dacl` points
     // into and is freed below.
     let status = unsafe {
         GetNamedSecurityInfoW(
@@ -172,13 +181,15 @@ pub(crate) fn file_dacl(path: &Path) -> Vec<Ace> {
             DACL_SECURITY_INFORMATION,
             None,
             None,
-            Some(&raw mut dacl),
+            Some(&raw mut raw_dacl),
             None,
             &raw mut descriptor,
         )
     };
     assert_eq!(status, ERROR_SUCCESS, "read DACL of {}", path.display());
-    assert!(!dacl.is_null(), "{} has no DACL", path.display());
+    // An object without a DACL (the NULL DACL, everyone allowed) comes back
+    // as success with a null pointer.
+    let dacl = NonNull::new(raw_dacl).expect("the file has a DACL, not the NULL DACL");
     // SAFETY: `dacl` is the valid DACL of a file object (allowed / denied
     // ACEs only), alive until `descriptor` is freed.
     let aces = unsafe { aces_of(dacl) };
@@ -207,20 +218,20 @@ pub(crate) fn explicit_file_aces(path: &Path) -> Vec<Ace> {
 pub(crate) unsafe fn descriptor_dacl(descriptor: *mut c_void) -> Vec<Ace> {
     let mut present = BOOL::default();
     let mut defaulted = BOOL::default();
-    let mut dacl: *mut ACL = core::ptr::null_mut();
+    let mut raw_dacl: *mut ACL = core::ptr::null_mut();
     // SAFETY: the caller guarantees `descriptor` is valid; the three
     // out-pointers are valid for the call.
     let queried = unsafe {
         GetSecurityDescriptorDacl(
             PSECURITY_DESCRIPTOR(descriptor),
             &raw mut present,
-            &raw mut dacl,
+            &raw mut raw_dacl,
             &raw mut defaulted,
         )
     };
     queried.expect("GetSecurityDescriptorDacl");
     assert!(present.as_bool(), "the descriptor carries a DACL");
-    assert!(!dacl.is_null(), "the DACL is not the NULL DACL");
+    let dacl = NonNull::new(raw_dacl).expect("the DACL is not the NULL DACL");
     // SAFETY: `dacl` points into the caller's valid descriptor.
     unsafe { aces_of(dacl) }
 }
