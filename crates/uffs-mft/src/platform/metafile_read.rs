@@ -79,7 +79,11 @@ fn read_frs_record(
     let offset = handle.mft_byte_offset() + frs * u64::from(vol.bytes_per_file_record_segment);
     let mut record = vec![0_u8; record_size];
     super::volume::read_handle_at(handle.raw_handle(), offset, &mut record)?;
-    crate::parse::apply_fixup(&mut record);
+    if !crate::parse::apply_fixup(&mut record) {
+        return Err(MftError::InvalidData(format!(
+            "FRS {frs}: not a FILE record, or one of its sectors is torn"
+        )));
+    }
     Ok(record)
 }
 

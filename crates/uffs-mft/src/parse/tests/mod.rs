@@ -199,6 +199,60 @@ fn apply_fixup_corrupted_check_value() {
 
     let result = apply_fixup(&mut data);
     assert!(!result, "Fixup should fail for corrupted check value");
+    // A torn record is still restored whole: both sector ends, the torn one
+    // and the sound one, hold what the array stores for them.
+    assert_eq!(&data[510..512], &0x1234_u16.to_le_bytes());
+    assert_eq!(&data[1022..1024], &0x5678_u16.to_le_bytes());
+}
+
+#[test]
+fn apply_fixup_restores_the_sectors_before_a_torn_one_too() {
+    let mut data = create_test_record(5, true, false);
+    // Tear the second sector; the first is sound.
+    data[1022..1024].copy_from_slice(&0xDEAD_u16.to_le_bytes());
+
+    assert!(!apply_fixup(&mut data), "a torn sector fails the fixup");
+
+    assert_eq!(&data[510..512], &0x1234_u16.to_le_bytes());
+    assert_eq!(&data[1022..1024], &0x5678_u16.to_le_bytes());
+}
+
+/// `apply_fixup` must refuse `record` and leave every byte as it was.
+fn assert_refused_untouched(mut record: Vec<u8>, why: &str) {
+    let before = record.clone();
+    assert!(!apply_fixup(&mut record), "{why}: refused");
+    assert_eq!(record, before, "{why}: nothing was written");
+}
+
+#[test]
+fn apply_fixup_leaves_a_record_with_an_unusable_array_untouched() {
+    let sound = create_test_record(5, true, false);
+
+    let mut one_entry = sound.clone();
+    one_entry[6..8].copy_from_slice(&1_u16.to_le_bytes());
+    assert_refused_untouched(one_entry, "one entry: the check value and no sector");
+
+    // Such an array would be overwritten by the fixup it describes.
+    let mut overlapping = sound.clone();
+    overlapping[4..6].copy_from_slice(&506_u16.to_le_bytes());
+    assert_refused_untouched(
+        overlapping,
+        "an array that reaches the last two bytes of the first sector",
+    );
+
+    let mut beyond = sound;
+    beyond[4..6].copy_from_slice(&2000_u16.to_le_bytes());
+    assert_refused_untouched(beyond, "an array that starts past the end of the record");
+}
+
+#[test]
+fn apply_fixup_fixes_the_sectors_a_short_buffer_holds() {
+    // The array names two sectors; the buffer holds one.
+    let mut data = create_test_record(5, true, false);
+    data.truncate(512);
+
+    assert!(apply_fixup(&mut data), "the one sector it holds is sound");
+    assert_eq!(&data[510..512], &0x1234_u16.to_le_bytes());
 }
 
 #[test]

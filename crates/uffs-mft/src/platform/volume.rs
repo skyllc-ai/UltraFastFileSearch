@@ -1285,7 +1285,13 @@ impl VolumeHandle {
             );
             return self.single_contiguous_extent();
         }
-        crate::parse::apply_fixup(&mut record);
+        if !crate::parse::apply_fixup(&mut record) {
+            tracing::warn!(
+                drive = %self.volume,
+                "FRS 0 is not a FILE record or has a torn sector; assuming single contiguous MFT extent (index may be partial on a fragmented MFT)"
+            );
+            return self.single_contiguous_extent();
+        }
 
         let runs = AttributeIterator::new(&record)
             .and_then(|mut attrs| {

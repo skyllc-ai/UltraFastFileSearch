@@ -82,7 +82,7 @@ fn file_record_flags() {
 }
 
 #[test]
-fn fixup_file_record_applies_usa_from_safe_header_decode() {
+fn apply_fixup_applies_usa_from_safe_header_decode() {
     let mut record = vec![0_u8; 1024];
     let usa_offset = 0x30;
     let check_value = 0xABCD;
@@ -98,7 +98,7 @@ fn fixup_file_record_applies_usa_from_safe_header_decode() {
     write_u16_le(&mut record, SECTOR_SIZE - 2, check_value);
     write_u16_le(&mut record, SECTOR_SIZE * 2 - 2, check_value);
 
-    assert!(fixup_file_record(&mut record));
+    assert!(crate::parse::apply_fixup(&mut record));
     assert_eq!(
         &record[SECTOR_SIZE - 2..SECTOR_SIZE],
         &original_first.to_le_bytes()

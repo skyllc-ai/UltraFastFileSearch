@@ -102,7 +102,7 @@ fn read_i64_le(data: &[u8], offset: usize) -> Option<i64> {
 
 /// Decodes a `MultiSectorHeader` from on-disk bytes without unaligned reads.
 #[inline]
-fn parse_multi_sector_header(data: &[u8]) -> Option<MultiSectorHeader> {
+pub(crate) fn parse_multi_sector_header(data: &[u8]) -> Option<MultiSectorHeader> {
     Some(MultiSectorHeader {
         magic: read_u32_le(data, 0)?,
         usa_offset: read_u16_le(data, 4)?,
@@ -117,70 +117,61 @@ fn parse_multi_sector_header(data: &[u8]) -> Option<MultiSectorHeader> {
 /// values are stored in the USA at the start of the record.
 ///
 /// This function restores the original sector-end values and validates
-/// that the check values match.
+/// that the check values match.  It is the one implementation of the fixup:
+/// [`crate::parse::apply_fixup`] is this function behind a `FILE` magic
+/// check.
+///
+/// # Returns
+///
+/// `true` when every sector carried the check value and was restored.
+///
+/// `false` leaves the buffer in one of two states, never between them:
+///
+/// * **untouched**, when the array itself is unusable — fewer than two entries,
+///   or not entirely inside the buffer and inside the first sector before its
+///   last two bytes (an array that reaches a sector end would be overwritten by
+///   the fixup it describes);
+/// * **every sector end restored**, when the array is usable and at least one
+///   sector did not carry the check value (a torn write).  The sectors that did
+///   are then correct, which is what a forensic reader that goes on with a
+///   damaged record needs.
 #[must_use]
 pub fn apply_usa_fixup(buffer: &mut [u8], usa_offset: u16, usa_count: u16) -> bool {
-    if usa_count < 1 {
+    /// Bytes of one array entry, and of the tail of a sector it stands for.
+    const ENTRY: usize = 2;
+
+    // The check value plus at least one sector.
+    if usa_count < 2 {
         return false;
     }
-
-    let usa_offset_usize = usize::from(usa_offset);
-    let Some(check_bytes) = buffer.get(usa_offset_usize..usa_offset_usize + 2) else {
+    let usa_start = usize::from(usa_offset);
+    // u16 * 2 + u16 cannot overflow usize.
+    let usa_end = usa_start + usize::from(usa_count) * ENTRY;
+    if usa_end > buffer.len() || usa_end > SECTOR_SIZE - ENTRY {
+        return false;
+    }
+    let Some(check_value) = read_le_array::<ENTRY>(buffer, usa_start) else {
         return false;
     };
-    let Ok(check_arr): Result<[u8; 2], _> = check_bytes.try_into() else {
-        return false;
-    };
-    let check_value = u16::from_le_bytes(check_arr);
-    let mut result = true;
 
-    for sector_idx in 1..usa_count {
-        let sector_idx_usize = usize::from(sector_idx);
-        let sector_end_offset = sector_idx_usize * SECTOR_SIZE - 2;
-        let usa_entry_offset = usa_offset_usize + sector_idx_usize * 2;
-
-        let Some(usa_slice) = buffer.get(usa_entry_offset..usa_entry_offset + 2) else {
+    let mut every_sector_matched = true;
+    for sector in 1..usize::from(usa_count) {
+        let tail_start = sector * SECTOR_SIZE - ENTRY;
+        // A buffer shorter than the array claims: the sectors it does hold
+        // are still fixed up.
+        let Some(original) = read_le_array::<ENTRY>(buffer, usa_start + sector * ENTRY) else {
             break;
         };
-        let Ok(replacement): Result<[u8; 2], _> = usa_slice.try_into() else {
+        let Some(tail) = buffer.get_mut(tail_start..tail_start + ENTRY) else {
             break;
         };
-
-        let Some(sector_slice) = buffer.get(sector_end_offset..sector_end_offset + 2) else {
-            break;
-        };
-        let Ok(sector_arr): Result<[u8; 2], _> = sector_slice.try_into() else {
-            break;
-        };
-        let current_value = u16::from_le_bytes(sector_arr);
-        if current_value != check_value {
-            result = false;
+        if *tail != check_value {
+            every_sector_matched = false;
         }
-
-        if let Some(dest) = buffer.get_mut(sector_end_offset..sector_end_offset + 2) {
-            dest.copy_from_slice(&replacement);
-        }
+        tail.copy_from_slice(&original);
     }
 
-    result
-}
-
-/// Applies USA fixup to a file record buffer in-place.
-#[must_use]
-pub fn fixup_file_record(buffer: &mut [u8]) -> bool {
-    if buffer.len() < size_of::<MultiSectorHeader>() {
-        return false;
-    }
-
-    let Some(header) = parse_multi_sector_header(buffer) else {
-        return false;
-    };
-
-    if !header.is_file_record() {
-        return false;
-    }
-
-    apply_usa_fixup(buffer, header.usa_offset, header.usa_count)
+    every_sector_matched
 }
 
 /// NTFS attribute type codes.

@@ -124,30 +124,43 @@ NTFS protects against torn writes. Each 512-byte sector's last 2 bytes are repla
 
 ### Fixup Algorithm
 
-**Source:** `ntfs/records.rs` — `apply_usa_fixup()`
+**Source:** `ntfs/records.rs` — `apply_usa_fixup()`. `parse::apply_fixup()` is
+the same function behind a check for the `FILE` magic; it is the entry point
+for file records, and `apply_usa_fixup()` the one for `INDX` blocks.
 
 ```rust
 pub fn apply_usa_fixup(buffer: &mut [u8], usa_offset: u16, usa_count: u16) -> bool {
     // USA layout: [check_value, orig_bytes_sector1, orig_bytes_sector2, ...]
+    // Refuse an array that is unusable, before anything is written: fewer
+    // than two entries, not inside the buffer, or reaching the last two
+    // bytes of the first sector (the fixup would overwrite the array).
+    if usa_count < 2 || usa_end > buffer.len() || usa_end > 512 - 2 {
+        return false;
+    }
     let check_value = read_u16_le(buffer, usa_offset);
 
+    let mut every_sector_matched = true;
     for sector_idx in 1..usa_count {
         // Last 2 bytes of each 512-byte sector
         let sector_end = sector_idx * 512 - 2;
 
-        // Verify the check value matches
-        let current = read_u16_le(buffer, sector_end);
-        if current != check_value {
-            return false;  // CORRUPTED — torn write detected
+        // A sector without the check value is a torn write
+        if read_u16_le(buffer, sector_end) != check_value {
+            every_sector_matched = false;
         }
 
-        // Restore original bytes from USA
+        // Restore original bytes from USA, in every sector
         let replacement = read_u16_le(buffer, usa_offset + sector_idx * 2);
         buffer[sector_end..sector_end+2] = replacement;
     }
-    true
+    every_sector_matched
 }
 ```
+
+**What `false` leaves behind** is one of two states, never something in
+between: the buffer untouched (the array was unusable), or every sector end
+restored (at least one sector was torn). A forensic reader that goes on with
+a damaged record therefore reads the sound sectors correctly.
 
 **For a 1024-byte record:**
 - USA has 3 entries: `[check, sector0_orig, sector1_orig]`
@@ -438,7 +451,7 @@ This is the **hot path** — called for every 1KB record during IOCP reading.
 parse_record_to_index(buffer: &[u8], frs: u64, index: &mut MftIndex) -> bool
     │
     ├─► Validate magic == FILE (0x454C4946)
-    ├─► Apply USA fixup (fixup_file_record)
+    ├─► Apply USA fixup (apply_fixup)
     │   └─► If fails → skip (return false)
     ├─► Check flags & IN_USE
     │   └─► If not in use → skip
@@ -651,7 +664,7 @@ fn read_u32_le(data: &[u8], offset: usize) -> Option<u32> {
 
 ```rust
 // If USA fixup fails → record is corrupt
-if !fixup_file_record(&mut record_buf) {
+if !apply_fixup(&mut record_buf) {
     stats.corrupted_records += 1;
     // In forensic mode: create record with is_corrupt flag
     // In normal mode: skip entirely
