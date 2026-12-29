@@ -21,3 +21,6 @@ mod sorting;
 pub mod tree;
 
 pub use search_error::SearchError;
+
+#[cfg(test)]
+mod ext_pattern_tests;

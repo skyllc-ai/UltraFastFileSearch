@@ -116,15 +116,14 @@ pub(crate) fn row_passes_filters(
         // `SearchFilters::matches_record` — a dotless name (e.g. the
         // directory `dbt`) must not match `--ext dbt`.
         let ext = extract_extension_after_dot(row.name());
-        if ext.is_empty() {
-            return false;
-        }
-        let normalized_ext = lowercase_into(ext, fold_buf);
-        if !filters
-            .extensions
-            .iter()
-            .any(|allowed| extension_matches_filter(allowed, normalized_ext))
-        {
+        let allowed_extension = !ext.is_empty() && {
+            let normalized_ext = lowercase_into(ext, fold_buf);
+            filters
+                .extensions
+                .iter()
+                .any(|allowed| extension_matches_filter(allowed, normalized_ext))
+        };
+        if !allowed_extension && !filters.is_dot_name(row.name(), *fold) {
             return false;
         }
     }

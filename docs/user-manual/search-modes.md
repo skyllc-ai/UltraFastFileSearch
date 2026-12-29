@@ -150,9 +150,13 @@ uffs '>.*\.log$'
   command fails with `invalid regex` and the engine's explanation.
 - Regex is usually the **slowest** mode: every name is tested.  One shape
   is fast: an extension list anchored at the end, such as
-  `>.*\.(jpg|png|heic)$` or `>\.rs$`, is run as an extension lookup (the
-  same as `--ext jpg,png,heic`).  Otherwise, combine the regex with
-  `--ext` or other filters to shrink the work.
+  `>.*\.(jpg|png|heic)$` or `>\.rs$`, is run as an extension lookup.  It
+  returns what the regex matches, which is one name more than
+  `--ext rs`: the file named exactly `.rs` (see [Extension
+  Filters](filters.md#6-extension-filters)).  Otherwise, combine the regex
+  with `--ext` or other filters to shrink the work.
+- `>^\.git$` is one whole name (`.git`), not an extension: the anchors
+  enclose the name.
 
 ## 5. Path-Aware Patterns
 

@@ -324,6 +324,19 @@ extensions and **collection aliases** that expand to predefined groups.
 Extensions are case-insensitive.  A leading dot is stripped automatically
 (`.txt` and `txt` are equivalent).
 
+A name that starts with its only dot has **no extension**: `.gitignore`
+is a name, not a file with the extension `gitignore`.  So does a name
+without a dot (`Makefile`) or one that ends in a dot.  `--ext gitignore`
+therefore finds `rules.gitignore` and not `.gitignore`.  The pattern
+`*.gitignore` finds both, because the pattern is matched against the
+name:
+
+```bash
+uffs '*' --ext git         # bare.git, mirror.git
+uffs '*.git'               # bare.git, mirror.git, and every .git
+uffs '>^\.git$'            # every .git, nothing else
+```
+
 ### Collection Aliases
 
 | Alias | Also Accepted | Extensions |
@@ -365,7 +378,9 @@ uffs '*' --ext documents,mp4,heic
   documents" without remembering every extension.
 - Use `--ext jpg,png,gif` instead of a regex like `>.*\.(jpg|png|gif)$`:
   it is simpler to write (UFFS runs that exact regex shape as an extension
-  lookup anyway, but any other regex tests every name).
+  lookup anyway, but any other regex tests every name).  The two differ by
+  the files named exactly `.jpg`, `.png` or `.gif`, which only the regex
+  returns.
 
 ## 7. Exclude Filter
 

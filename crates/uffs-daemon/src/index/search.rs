@@ -164,7 +164,7 @@ impl IndexManager {
             0
         } else {
             let t_promote = Instant::now();
-            self.ensure_warm_for_dispatch(&effective_params.drives, &filters.extensions)
+            self.ensure_warm_for_dispatch(&effective_params.drives, filters.ext_terms())
                 .await;
             u64::try_from(t_promote.elapsed().as_millis()).unwrap_or(u64::MAX)
         };
@@ -210,6 +210,7 @@ impl IndexManager {
         // `from_params`; those same extensions must scope the aggregation.
         let agg_record_filter = uffs_core::aggregate::AggregateFilter {
             extensions: filters.extensions.clone(),
+            dot_names: filters.dot_names.clone(),
             directory_only: match filter_mode {
                 FilterMode::FilesOnly => Some(false),
                 FilterMode::DirsOnly => Some(true),

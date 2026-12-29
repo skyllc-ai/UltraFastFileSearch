@@ -510,11 +510,15 @@ mod tests {
         // `*.rs` is promoted to pattern="*" + ext=Some("rs") so the
         // daemon can route through the ExtensionIndex fast path in
         // `numeric_top_n::ext_fast_path` instead of the trigram + glob
-        // path.  See `is_pure_ext_glob` in cli_args.rs for the shape
-        // acceptance matrix and `test_from_cli_args_ext_glob_promoted`
-        // in uffs-client for the full rewrite semantics.
+        // path.  See `uffs_mft::platform::ext_pattern` for which shapes
+        // qualify and `test_from_cli_args_ext_glob_promoted` in uffs-client
+        // for the full rewrite semantics.
         assert_eq!(params.pattern, "*");
         assert_eq!(params.ext.as_deref(), Some("rs"));
+        assert!(
+            params.ext_from_name_pattern,
+            "the daemon must know the extension stands for a pattern"
+        );
         assert_eq!(params.drives, vec![uffs_mft::platform::DriveLetter::C]);
         assert_eq!(params.output_tz_offset_hours, Some(-8_i32));
     }

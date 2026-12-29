@@ -616,7 +616,7 @@ pub fn search_index(
     // correctness contract: only ext filters drive the skip
     // decision; substring queries never bloom-skip (no false
     // negatives possible).
-    apply_bloom_pre_check(&mut active_drives, &search_filters.extensions);
+    apply_bloom_pre_check(&mut active_drives, search_filters.ext_terms());
 
     let is_match_all = pattern == "*";
     let is_regex = regex.is_some();
@@ -729,9 +729,8 @@ pub fn search_index(
 /// `shard.bloom.decision` tracing event per drive (skip or keep)
 /// so operators can audit the skip rate and false-positive rate.
 ///
-/// `ext_terms` is the lowercase-no-dot extension list as held in
-/// [`crate::search::filters::SearchFilters::extensions`].  Empty
-/// `ext_terms` short-circuits to a no-op via
+/// `ext_terms` is [`crate::search::filters::SearchFilters::ext_terms`].
+/// Empty `ext_terms` short-circuits to a no-op via
 /// [`crate::search::bloom_skip::decide_for_ext_filter`]'s
 /// `Keep`-on-empty contract.
 #[expect(
@@ -739,13 +738,19 @@ pub fn search_index(
     reason = "extracted from search_index for readability — the inline body \
               would push the cognitive-complexity lint past its budget"
 )]
-fn apply_bloom_pre_check(active_drives: &mut Vec<&DriveCompactIndex>, ext_terms: &[String]) {
+fn apply_bloom_pre_check(
+    active_drives: &mut Vec<&DriveCompactIndex>,
+    ext_terms: crate::search::filters::ExtTerms<'_>,
+) {
     if ext_terms.is_empty() {
         return;
     }
     active_drives.retain(|drive| {
-        let decision =
-            crate::search::bloom_skip::decide_for_ext_filter(drive.bloom.as_ref(), ext_terms);
+        let decision = crate::search::bloom_skip::decide_for_ext_filter(
+            drive.bloom.as_ref(),
+            drive.fold,
+            ext_terms,
+        );
         let matched = decision.keep();
         tracing::debug!(
             target: "shard.bloom.decision",

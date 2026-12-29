@@ -54,7 +54,10 @@
 //! event so operators can audit which drives a workload exercised
 //! and at what false-positive rate.
 
+use uffs_text::case_fold::CaseFold;
+
 use crate::bloom::Bloom;
+use crate::search::filters::ExtTerms;
 
 /// Decision outcome for a single drive's bloom probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,24 +99,32 @@ impl BloomDecision {
 /// * [`BloomDecision::Keep`] otherwise (no bloom, no ext filter, or any single
 ///   term hit).
 ///
-/// The bloom term encoding mirrors
-/// `crate::compact::DriveCompactIndex::build_bloom`:
-/// extensions are inserted lowercase, dot-stripped, as raw bytes
-/// (e.g. `"toml"`, not `".toml"` or `".TOML"`).  Callers that hold
-/// extensions in [`crate::search::filters::SearchFilters::extensions`]
-/// already match this encoding (see
-/// [`crate::search::filters::SearchFilters::from_params`]).
+/// The terms are looked up as [`crate::compact::bloom_insert_name`] put
+/// them in: an extension lowercase and without its dot (`"toml"`), as
+/// [`crate::search::filters::SearchFilters::extensions`] holds it; a
+/// dot-name (`".gitignore"`) folded with the drive's `fold`, as every whole
+/// name is.
 #[must_use]
-pub fn decide_for_ext_filter(bloom: Option<&Bloom>, ext_terms: &[String]) -> BloomDecision {
-    if ext_terms.is_empty() {
+pub fn decide_for_ext_filter(
+    bloom: Option<&Bloom>,
+    fold: CaseFold,
+    terms: ExtTerms<'_>,
+) -> BloomDecision {
+    if terms.is_empty() {
         return BloomDecision::Keep;
     }
     let Some(bloom_ref) = bloom else {
         return BloomDecision::Keep;
     };
-    let any_hit = ext_terms
+    let mut fold_buf: Vec<u8> = Vec::new();
+    let any_hit = terms
+        .extensions
         .iter()
-        .any(|term| bloom_ref.contains(term.as_bytes()));
+        .any(|ext| bloom_ref.contains(ext.as_bytes()))
+        || terms
+            .dot_names
+            .iter()
+            .any(|name| bloom_ref.contains(fold.fold_into(name, &mut fold_buf).as_bytes()));
     if any_hit {
         BloomDecision::Keep
     } else {
@@ -124,6 +135,11 @@ pub fn decide_for_ext_filter(bloom: Option<&Bloom>, ext_terms: &[String]) -> Blo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fold table every test drive uses.
+    fn fold() -> CaseFold {
+        CaseFold::default_table()
+    }
 
     /// Build a bloom containing the given byte strings.
     fn bloom_with(items: &[&[u8]]) -> Bloom {
@@ -140,10 +156,13 @@ mod tests {
     fn empty_terms_always_keeps() {
         let bloom = bloom_with(&[b"toml"]);
         assert_eq!(
-            decide_for_ext_filter(Some(&bloom), &[]),
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::default()),
             BloomDecision::Keep
         );
-        assert_eq!(decide_for_ext_filter(None, &[]), BloomDecision::Keep);
+        assert_eq!(
+            decide_for_ext_filter(None, fold(), ExtTerms::default()),
+            BloomDecision::Keep
+        );
     }
 
     /// `None` bloom always keeps — pre-Phase-4 caches load with
@@ -151,7 +170,10 @@ mod tests {
     #[test]
     fn missing_bloom_always_keeps() {
         let terms = vec!["toml".to_owned()];
-        assert_eq!(decide_for_ext_filter(None, &terms), BloomDecision::Keep);
+        assert_eq!(
+            decide_for_ext_filter(None, fold(), ExtTerms::extensions(&terms)),
+            BloomDecision::Keep
+        );
     }
 
     /// Single-term hit returns Keep (the drive must be searched).
@@ -160,7 +182,7 @@ mod tests {
         let bloom = bloom_with(&[b"toml"]);
         let terms = vec!["toml".to_owned()];
         assert_eq!(
-            decide_for_ext_filter(Some(&bloom), &terms),
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::extensions(&terms)),
             BloomDecision::Keep
         );
     }
@@ -171,7 +193,7 @@ mod tests {
         let bloom = bloom_with(&[b"jpg", b"png"]);
         let terms = vec!["toml".to_owned()];
         assert_eq!(
-            decide_for_ext_filter(Some(&bloom), &terms),
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::extensions(&terms)),
             BloomDecision::Skip
         );
     }
@@ -182,7 +204,7 @@ mod tests {
         let bloom = bloom_with(&[b"jpg"]);
         let terms = vec!["toml".to_owned(), "jpg".to_owned(), "rs".to_owned()];
         assert_eq!(
-            decide_for_ext_filter(Some(&bloom), &terms),
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::extensions(&terms)),
             BloomDecision::Keep,
             "any hit must keep the drive",
         );
@@ -193,7 +215,7 @@ mod tests {
         let bloom = bloom_with(&[b"jpg"]);
         let terms = vec!["toml".to_owned(), "rs".to_owned(), "md".to_owned()];
         assert_eq!(
-            decide_for_ext_filter(Some(&bloom), &terms),
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::extensions(&terms)),
             BloomDecision::Skip,
         );
     }
@@ -205,5 +227,42 @@ mod tests {
         assert!(!BloomDecision::Skip.keep());
         assert!(!BloomDecision::Keep.skip());
         assert!(BloomDecision::Keep.keep());
+    }
+
+    /// A drive whose only match is the dot-name is kept: `*.gitignore`
+    /// matches the file named `.gitignore`, which has no extension, so the
+    /// extension term alone would skip the drive that holds it.
+    #[test]
+    fn dot_name_hit_keeps_when_the_extension_misses() {
+        let bloom = bloom_with(&[b".GITIGNORE", b"txt"]);
+        let extensions = vec!["gitignore".to_owned()];
+        let dot_names = vec![".gitignore".to_owned()];
+        assert_eq!(
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms {
+                extensions: &extensions,
+                dot_names: &dot_names,
+            },),
+            BloomDecision::Keep,
+        );
+        assert_eq!(
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms::extensions(&extensions)),
+            BloomDecision::Skip,
+            "`--ext gitignore` asks for the extension only",
+        );
+    }
+
+    /// Neither the extension nor the dot-name on the drive: skipped.
+    #[test]
+    fn dot_name_and_extension_miss_skips() {
+        let bloom = bloom_with(&[b"README.MD", b"md"]);
+        let extensions = vec!["gitignore".to_owned()];
+        let dot_names = vec![".gitignore".to_owned()];
+        assert_eq!(
+            decide_for_ext_filter(Some(&bloom), fold(), ExtTerms {
+                extensions: &extensions,
+                dot_names: &dot_names,
+            },),
+            BloomDecision::Skip,
+        );
     }
 }

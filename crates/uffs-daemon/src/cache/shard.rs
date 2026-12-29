@@ -16,6 +16,7 @@ use uffs_core::compact::DriveCompactIndex;
 use uffs_core::compact_cache::ParkedBody;
 
 mod drive_stats;
+mod late_names;
 
 // Re-export the moved types at the historical `crate::cache::shard`
 // path so existing call sites (`crate::cache::shard::DriveStats`,
@@ -223,6 +224,9 @@ pub(crate) struct ShardEntry {
     /// entirely (zero-RAM-touch contract).  See
     /// [`crate::index::IndexManager::ensure_warm_for_dispatch`].
     parked_body: Option<Arc<ParkedBody>>,
+    /// Names journaled for this drive since `parked_body`'s bloom was
+    /// taken.  See [`late_names`].
+    late_names: late_names::LateNames,
     /// Tier-pin expiry as Unix-millis.
     ///
     /// `0` means "not pinned" (the idle-demote controller may demote
@@ -262,6 +266,7 @@ impl ShardEntry {
             stats,
             body: Some(body),
             parked_body: None,
+            late_names: late_names::LateNames::new(),
             pin_until_ms: AtomicU64::new(0),
         }
     }
@@ -284,6 +289,7 @@ impl ShardEntry {
             stats,
             body: Some(body),
             parked_body: None,
+            late_names: late_names::LateNames::new(),
             pin_until_ms: AtomicU64::new(0),
         }
     }
@@ -314,6 +320,7 @@ impl ShardEntry {
             stats,
             body: Some(body),
             parked_body: None,
+            late_names: late_names::LateNames::new(),
             pin_until_ms: AtomicU64::new(0),
         }
     }
@@ -342,6 +349,7 @@ impl ShardEntry {
             stats,
             body: None,
             parked_body: Some(parked_body),
+            late_names: late_names::LateNames::new(),
             pin_until_ms: AtomicU64::new(0),
         }
     }
@@ -367,6 +375,7 @@ impl ShardEntry {
             stats,
             body: None,
             parked_body: None,
+            late_names: late_names::LateNames::new(),
             pin_until_ms: AtomicU64::new(0),
         }
     }
@@ -440,6 +449,36 @@ impl ShardEntry {
     #[must_use]
     pub(crate) fn parked_body(&self) -> Option<Arc<ParkedBody>> {
         self.parked_body.as_ref().map(Arc::clone)
+    }
+
+    /// Note changes the journal reported for this drive that cannot be
+    /// applied because it has no body.  A no-op unless the shard is parked:
+    /// only a parked shard answers from a bloom.
+    pub(crate) fn note_late_changes(&self, changes: &[uffs_mft::usn::FileChange]) {
+        if let Some(parked) = &self.parked_body {
+            self.late_names.note(parked.fold, changes);
+        }
+    }
+
+    /// Whether this parked shard can hold a match for `terms`: its bloom,
+    /// then the names journaled since.  `None` when the shard is not parked
+    /// and has no bloom to ask.
+    #[must_use]
+    pub(crate) fn parked_decision(
+        &self,
+        terms: uffs_core::search::filters::ExtTerms<'_>,
+    ) -> Option<uffs_core::search::bloom_skip::BloomDecision> {
+        let parked = self.parked_body.as_ref()?;
+        let from_bloom = uffs_core::search::bloom_skip::decide_for_ext_filter(
+            Some(&parked.bloom),
+            parked.fold,
+            terms,
+        );
+        Some(if from_bloom.keep() {
+            from_bloom
+        } else {
+            self.late_names.decide(parked.fold, terms)
+        })
     }
 
     /// Attempt to transition the shard to `to`.

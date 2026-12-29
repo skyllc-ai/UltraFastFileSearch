@@ -17,6 +17,8 @@
 
 use alloc::sync::Arc;
 
+use uffs_core::search::filters::ExtTerms;
+
 use super::{
     FixedBodyLoader, IndexManager, build_test_drive, build_test_drive_d, build_test_drive_e,
 };
@@ -272,7 +274,7 @@ async fn ensure_warm_for_dispatch_invokes_prefetch_with_records_and_names_region
         Vec::<Vec<(usize, usize)>>::new()
     );
 
-    mgr.ensure_warm_for_dispatch(&[uffs_mft::platform::DriveLetter::C], &[])
+    mgr.ensure_warm_for_dispatch(&[uffs_mft::platform::DriveLetter::C], ExtTerms::default())
         .await;
 
     // Shard promoted (the Phase-3 contract this test depends on).

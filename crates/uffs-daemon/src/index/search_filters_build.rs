@@ -35,6 +35,7 @@ pub(super) fn build_search_filters(ep: &SearchParams) -> SearchFilters {
         older_accessed: ep.older_accessed.as_deref(),
         attr_filter: ep.attr.as_deref(),
         ext_filter: ep.ext.as_deref(),
+        ext_from_name_pattern: ep.ext_from_name_pattern,
         exclude: ep.exclude.as_deref(),
         path_contains: ep.path_contains.as_deref(),
         path_excludes: ep.path_excludes.as_deref(),

@@ -769,7 +769,7 @@ fn search_index_drives_filter_excludes_non_matching() {
 // These pin the dispatch-time rewrite in `search_index` that routes
 // `pattern="*.txt"` through `numeric_top_n::ext_fast_path` instead of
 // the trigram+glob path.  Paired with the parse-time rewrite in
-// `uffs_client::protocol::cli_args::is_pure_ext_glob` (see its
+// `uffs_mft::platform::ext_pattern` (see its
 // regression tests for shape-acceptance coverage).
 
 /// Baseline: `*.txt` on the fixture with `report.txt` on C and

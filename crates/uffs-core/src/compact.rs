@@ -19,6 +19,7 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 
 use crate::bloom::Bloom;
+pub use crate::compact_filters::bloom_insert_name;
 pub use crate::compact_loader::apply_usn_patch;
 // Re-export loader types and functions so callers can still use `compact::*`.
 #[expect(deprecated, reason = "re-export kept for backward compatibility")]
@@ -297,11 +298,22 @@ impl DriveCompactIndex {
     /// before serialization (the on-disk cache is always delta-free —
     /// enforced by [`Self::fold_delta_for_save`] +
     /// `save_compact_cache_background`'s refusal guard).
+    ///
+    /// The bloom and the path trie are rebuilt with the bases when the drive
+    /// carries them: they are derived from the same records, they are written
+    /// to the cache beside the bases, and a rebuild is what drops the names of
+    /// deleted files from the bloom and sizes it for the records it now holds.
     pub(crate) fn compact_base(&mut self) {
         self.trigram = Arc::new(TrigramIndex::build(&self.records, &self.names, self.fold));
         self.ext_index = Arc::new(ExtensionIndex::build(&self.records));
         self.children = Arc::new(ChildrenIndex::build(&self.records));
         self.delta = None;
+        if self.bloom.is_some() {
+            self.bloom = Some(self.build_bloom());
+        }
+        if self.path_trie.is_some() {
+            self.path_trie = Some(self.build_path_trie());
+        }
     }
 
     /// Invoke `f` for each live child record index of `parent`, through the
@@ -401,6 +413,7 @@ impl DriveCompactIndex {
             delta.tombstone(idx);
         }
         let fold = self.fold;
+        let mut fold_buf: Vec<u8> = Vec::new();
         for change in adds {
             let Some(rec) = self.records.get(change.idx as usize) else {
                 continue;
@@ -418,6 +431,10 @@ impl DriveCompactIndex {
             let trigrams =
                 crate::trigram::needle_trigrams(rec.name(&self.names), fold).unwrap_or_default();
             delta.add_record(change.idx, &trigrams, rec.extension_id, rec.parent_idx);
+            // A bloom that says "not here" skips the drive, so the new name
+            // and its extension enter it with the record.  A name that left
+            // stays until the next rebuild; that costs one needless open.
+            self.bloom_insert_record(change.idx, &mut fold_buf);
         }
         // The early check above guarantees `pending + batch ≤ threshold`, and
         // the populated delta can only be ≤ that, so no compaction is due here.
@@ -474,6 +491,49 @@ impl DriveCompactIndex {
             mb(hr.children), mb(hr.ext_index), mb(hr.frs_to_compact),
             mb(hr.total),
         );
+    }
+
+    /// Live records whose whole name is one of `names`, as ascending record
+    /// indices. Names compare as NTFS compares them (`$UpCase` folding).
+    ///
+    /// Made for the dot-names of an extension pattern (`.gitignore` for
+    /// `*.gitignore`): short names that are usually nowhere on the drive. The
+    /// bloom answers that case without touching a record. A name of three or
+    /// more characters is then found through the trigram index; only a
+    /// two-character name (`.c`) costs a pass over the records.
+    #[must_use]
+    pub(crate) fn records_named(&self, names: &[String]) -> Vec<u32> {
+        let mut found: Vec<u32> = Vec::new();
+        let mut fold_buf: Vec<u8> = Vec::new();
+        for name in names {
+            let folded = self.fold.fold_into(name, &mut fold_buf);
+            if self
+                .bloom
+                .as_ref()
+                .is_some_and(|bloom| !bloom.contains(folded.as_bytes()))
+            {
+                continue;
+            }
+            let is_named = |rec: &CompactRecord| {
+                rec.name_len != 0 && self.fold.cmp_str(rec.name(&self.names), name).is_eq()
+            };
+            match self.trigram_search(name) {
+                Some(candidates) => found.extend(
+                    candidates
+                        .into_iter()
+                        .filter(|&idx| self.records.get(idx as usize).is_some_and(is_named)),
+                ),
+                None => found.extend(
+                    (0_u32..)
+                        .zip(self.records.iter())
+                        .filter(|&(_, rec)| rec.extension_id == 0 && is_named(rec))
+                        .map(|(idx, _)| idx),
+                ),
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// Resolve extension filter strings to their `u16` IDs on this drive.

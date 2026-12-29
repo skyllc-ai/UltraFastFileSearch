@@ -28,8 +28,9 @@ use core::sync::atomic::{AtomicBool, Ordering};
 pub(crate) use apply::*;
 pub use apply::{apply_search_filters, fold_exclude_pattern};
 pub use attr_parsing::*;
-pub(crate) use ext_match::extract_extension_after_dot;
-pub(super) use ext_match::{extension_matches_filter, lowercase_into};
+pub use ext_match::ExtTerms;
+pub(super) use ext_match::extension_matches_filter;
+pub(crate) use ext_match::{extract_extension_after_dot, lowercase_into};
 pub(super) use path_normalize::normalize_path_separators;
 pub use time_parsing::*;
 
@@ -97,6 +98,17 @@ pub struct SearchFilters {
     /// loop — enables O(1) `u16` comparison per record instead of per-record
     /// string parsing.
     pub resolved_ext_ids: Vec<u16>,
+    /// Whole names that pass the extension filter beside [`Self::extensions`]
+    /// (lowercase, with the dot: `.gitignore`).  Empty for `--ext`.
+    ///
+    /// Set when the extensions came from a name pattern: `*.gitignore` and
+    /// `>\.gitignore$` match the file named `.gitignore`, and that file has no
+    /// extension (a dotfile never has one), so the extensions alone would
+    /// leave it out.
+    pub dot_names: Vec<String>,
+    /// Records of the current drive named one of [`Self::dot_names`],
+    /// ascending.  Set together with [`Self::resolved_ext_ids`].
+    pub resolved_dot_records: Vec<u32>,
     /// Exclude pattern (glob, `$UpCase`-folded by [`fold_exclude_pattern`]).
     pub exclude_lower: Option<String>,
     /// Directory-path pattern (glob, lowered). Matches against `path_dir()`
@@ -270,6 +282,11 @@ pub struct SearchFilterParams<'a> {
     pub attr_filter: Option<&'a str>,
     /// Extension filter string (e.g. `"rs,jpg,pictures"`).
     pub ext_filter: Option<&'a str>,
+    /// `ext_filter` was taken from a name pattern (`*.rs`, `>\.rs$`), not
+    /// from `--ext`: each token is a literal extension, never a collection
+    /// name, and the file named exactly `.rs` matches too (see
+    /// [`SearchFilters::dot_names`]).
+    pub ext_from_name_pattern: bool,
     /// Exclude pattern (glob, e.g. `"backup*"`).
     pub exclude: Option<&'a str>,
     /// Directory-path pattern (glob, matched against dir portion only).
@@ -329,10 +346,13 @@ impl SearchFilters {
                 if token.is_empty() {
                     continue;
                 }
-                if let Some(collection) = crate::extensions::expand_collection(&token) {
-                    exts.extend(collection.iter().map(|ext| (*ext).to_owned()));
-                } else {
-                    exts.push(token);
+                // `*.code` asks for files ending in `.code`; only `--ext
+                // code` names the collection.
+                match crate::extensions::expand_collection(&token) {
+                    Some(collection) if !params.ext_from_name_pattern => {
+                        exts.extend(collection.iter().map(|ext| (*ext).to_owned()));
+                    }
+                    _ => exts.push(token),
                 }
             }
             exts
@@ -401,6 +421,14 @@ impl SearchFilters {
         } else {
             (extensions, None)
         };
+        // A dot-name has no extension, so it belongs to no type that is a
+        // list of extensions: `*.rs --type code` leaves the file `.rs` out.
+        let type_is_extension_list = params.type_filter.is_some() && type_filter.is_none();
+        let dot_names: Vec<String> = if params.ext_from_name_pattern && !type_is_extension_list {
+            ext_match::dot_names_of(&extensions)
+        } else {
+            Vec::new()
+        };
 
         Self {
             hide_system: params.hide_system,
@@ -431,6 +459,8 @@ impl SearchFilters {
             max_descendants: params.max_descendants,
             extensions,
             resolved_ext_ids: Vec::new(),
+            dot_names,
+            resolved_dot_records: Vec::new(),
             exclude_lower,
             path_contains_lower,
             path_excludes_lower,
@@ -514,52 +544,6 @@ impl SearchFilters {
     pub fn with_allowed_months(mut self, months: Vec<u32>) -> Self {
         self.allowed_months = months;
         self
-    }
-
-    /// Pre-resolve extension filter strings to `u16` IDs for a specific
-    /// drive.  Call this **once per drive** before the hot record loop.
-    pub(crate) fn resolve_ext_ids_for_drive(&mut self, drive: &crate::compact::DriveCompactIndex) {
-        if self.extensions.is_empty() {
-            self.resolved_ext_ids.clear();
-            tracing::trace!(drive = %drive.letter, "no extension filter active for drive");
-            return;
-        }
-
-        self.resolved_ext_ids = drive.resolve_ext_ids(&self.extensions);
-
-        let requested_lower = self
-            .extensions
-            .iter()
-            .map(|ext| ext.to_lowercase())
-            .collect::<Vec<_>>();
-        let lowercase_only_hits = requested_lower
-            .iter()
-            .filter(|ext| {
-                drive
-                    .ext_names
-                    .iter()
-                    .any(|name| name.as_ref() == ext.as_str())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let sample_ext_names = drive
-            .ext_names
-            .iter()
-            .filter(|name| !name.is_empty())
-            .take(8)
-            .map(AsRef::as_ref)
-            .collect::<Vec<_>>();
-
-        tracing::debug!(
-            drive = %drive.letter,
-            requested_extensions = ?self.extensions,
-            requested_lowercase = ?requested_lower,
-            resolved_ext_ids = ?self.resolved_ext_ids,
-            lowercase_only_hits = ?lowercase_only_hits,
-            ext_name_count = drive.ext_names.len(),
-            ext_name_sample = ?sample_ext_names,
-            "extension filter resolution for drive"
-        );
     }
 
     /// Returns `true` when the active filter set is simple enough to
@@ -711,31 +695,8 @@ impl SearchFilters {
         {
             return false;
         }
-        if !self.resolved_ext_ids.is_empty() {
-            // Fast path: compare pre-resolved u16 IDs (O(1) per record).
-            if !self.resolved_ext_ids.contains(&rec.extension_id) {
-                return false;
-            }
-        } else if !self.extensions.is_empty() {
-            // Fallback for callers that did not call resolve_ext_ids_for_drive.
-            // Uses the same dot-gated extraction as `intern_extension` so a
-            // dotless record (extension_id = 0 in the compact index) never
-            // matches an `--ext foo` filter just because its name happens to
-            // equal `foo`.  See `extract_extension_after_dot` for the
-            // regression pin covering this behaviour.
-            let name = rec.name(names);
-            let ext = extract_extension_after_dot(name);
-            if ext.is_empty() {
-                return false;
-            }
-            let normalized_ext = lowercase_into(ext, fold_buf);
-            if !self
-                .extensions
-                .iter()
-                .any(|allowed| extension_matches_filter(allowed, normalized_ext))
-            {
-                return false;
-            }
+        if !self.admits_by_extension(rec, names, fold_buf, fold) {
+            return false;
         }
         if let Some(excl) = &self.exclude_lower {
             // Zero-alloc via CaseFold: fold the name into a reusable buffer.

@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - update: `repair` leaves the `.bak` files alone while an update is running, interrupted or unreadable
 - update: the watchdog is stopped only if its recorded PID is still a watchdog, and is not started twice
 - update: a test parses every Windows application manifest (the os error 14001 crash was a malformed one), and the comment in `uffs-update`'s no longer blames `assemblyIdentity`
+- search: the regex `>^\.git$` finds the name `.git` again; it was answered as "the extension `git`", which returned `bare.git` and left `.git` out
+- search: `*.git`, `>\.git$` and `>.*\.(git|c)$` return the file named exactly `.git` (or `.c`) as well as the files with that extension, under every sort and in `--count`; a dotfile has no extension, so the extension lookup these patterns run as left it out. `--ext git` is unchanged: the extension only. The CLI and the daemon share one definition of which patterns mean an extension (`uffs_mft::platform::ext_pattern`), and the request says when its extension list stands for a pattern (`ext_from_name_pattern`)
+- search: `--ext` finds a file with an extension the drive first saw after it was indexed. The per-drive bloom was built once and never told about files the USN journal created or renamed, so a search for the new extension skipped the drive that held the file; it is now updated with every change and rebuilt when the index is compacted, and so is the copy written to the cache
+- search: a parked drive is woken for `--ext` when a file with that extension arrived after it parked; the names of changes journaled for a parked drive are kept beside its bloom and both are asked
+- search: the cache the journal loop saves carries the bloom and the path trie of the records it saves; they were written as they stood before the changes since the last compaction, so a restart skipped a drive for a name created since
 - deps: `serde_json` 1.0.157 and `url` 2.5.9 for their security advisories (RUSTSEC-2026-0592, -0649, -0650, -0659); `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace yanked versions
 - deps: `chrono` is listed as unmaintained (RUSTSEC-2026-0543) with no version to move to; Polars and rmcp require it, and `deny.toml` ignores it with the reason and the condition for removing it
 
