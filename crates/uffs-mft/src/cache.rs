@@ -625,24 +625,26 @@ pub fn cache_lock_path(drive: crate::platform::DriveLetter) -> PathBuf {
     cache_dir().join(format!("{}_index.lock", drive.as_char()))
 }
 
-/// Result of a cache check operation.
-// The Fresh variant is intentionally large as it contains the loaded index.
-// Boxing would add indirection overhead for the common case.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Fresh variant is intentionally large; boxing would add indirection overhead"
-)]
+/// A fresh cache as it was loaded: the index, its header and its age.
+#[derive(Debug)]
+pub struct FreshCache {
+    /// The loaded index.
+    pub index: MftIndex,
+    /// The index header with metadata.
+    pub header: IndexHeader,
+    /// Age of the cache in seconds.
+    pub age_seconds: u64,
+}
+
+/// Result of checking cache status.
+///
+/// The loaded index is several hundred bytes of bookkeeping on its own, the
+/// other two variants a few bytes: it is held behind a `Box`, one small
+/// allocation beside an index that holds millions of records.
 #[derive(Debug)]
 pub enum CacheStatus {
     /// Cache is fresh and ready to use.
-    Fresh {
-        /// The loaded index.
-        index: MftIndex,
-        /// The index header with metadata.
-        header: IndexHeader,
-        /// Age of the cache in seconds.
-        age_seconds: u64,
-    },
+    Fresh(Box<FreshCache>),
     /// Cache is stale and needs refresh.
     Stale {
         /// Age of the stale cache in seconds (if it exists).
@@ -680,11 +682,11 @@ pub fn check_cache_status(drive: crate::platform::DriveLetter, ttl_seconds: u64)
         match MftIndex::load_from_file(&path) {
             Ok((index, header)) => {
                 if header.volume == drive {
-                    CacheStatus::Fresh {
+                    CacheStatus::Fresh(Box::new(FreshCache {
                         index,
                         header,
                         age_seconds: age_seconds.unwrap_or(0),
-                    }
+                    }))
                 } else {
                     CacheStatus::Stale { age_seconds }
                 }
@@ -725,9 +727,9 @@ pub fn check_multi_drive_cache(
 
     for &drive in drives {
         match check_cache_status(drive, ttl_seconds) {
-            CacheStatus::Fresh { index, header, .. } => {
+            CacheStatus::Fresh(cache) => {
                 fresh.push(drive);
-                indices.push((drive, index, header));
+                indices.push((drive, cache.index, cache.header));
             }
             CacheStatus::Stale { .. } | CacheStatus::Missing => {
                 stale.push(drive);

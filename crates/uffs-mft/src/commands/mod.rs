@@ -5,7 +5,7 @@
 
 use anyhow::Result;
 
-use crate::cli::Commands;
+use crate::cli::{Commands, args};
 
 mod extract_mft;
 mod load;
@@ -24,70 +24,73 @@ mod windows;
 #[cfg(windows)]
 pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
     match command {
-        Commands::Read {
+        Commands::Read(args::ReadArgs {
             drive,
             output,
             mode,
             full,
             unique,
             forensic,
-        } => windows::cmd_read(drive, output, &mode, full, unique, forensic).await,
-        Commands::Info {
+        }) => windows::cmd_read(drive, output, &mode, full, unique, forensic).await,
+        Commands::Info(args::InfoArgs {
             drive,
             deep,
             no_bitmap,
             unique,
             format,
-        } => windows::cmd_info(drive, deep, no_bitmap, unique, format).await,
-        Commands::Drives { format } => windows::cmd_drives(format).await,
-        Commands::Sysinfo { out, json } => sysinfo::run(out.as_deref(), json),
-        Commands::Metafile {
+        }) => windows::cmd_info(drive, deep, no_bitmap, unique, format).await,
+        Commands::Drives(args::DrivesArgs { format }) => windows::cmd_drives(format).await,
+        Commands::Sysinfo(args::SysinfoArgs { out, json }) => sysinfo::run(out.as_deref(), json),
+        Commands::Metafile(args::MetafileArgs {
             drive,
             kind,
             output,
-        } => windows::cmd_metafile(drive, kind, &output).await,
-        Commands::Capture {
+        }) => windows::cmd_metafile(drive, kind, &output).await,
+        Commands::Capture(args::CaptureArgs {
             drive,
             out,
             all_drives,
             zip,
             split_gib,
-        } => windows::cmd_capture(drive, &out, all_drives, zip, split_gib).await,
-        Commands::MetafileInfo { input } => metafile_info::cmd_metafile_info(&input),
-        Commands::ExtractMft { input, output } => extract_mft::cmd_extract_mft(&input, &output),
-        Commands::Verify {
+        }) => windows::cmd_capture(drive, &out, all_drives, zip, split_gib).await,
+        Commands::MetafileInfo(args::MetafileInfoArgs { input }) => {
+            metafile_info::cmd_metafile_info(&input)
+        }
+        Commands::ExtractMft(args::ExtractMftArgs { input, output }) => {
+            extract_mft::cmd_extract_mft(&input, &output)
+        }
+        Commands::Verify(args::VerifyArgs {
             left,
             right,
             columns,
-        } => verify::cmd_verify(&left, &right, &columns),
-        Commands::Bench {
+        }) => verify::cmd_verify(&left, &right, &columns),
+        Commands::Bench(args::BenchArgs {
             drive,
             json,
             no_df,
             runs,
             mode,
             full,
-        } => windows::cmd_bench(drive, json, no_df, runs, &mode, full).await,
-        Commands::BenchAll {
+        }) => windows::cmd_bench(drive, json, no_df, runs, &mode, full).await,
+        Commands::BenchAll(args::BenchAllArgs {
             output,
             no_df,
             runs,
             full,
-        } => windows::cmd_bench_all(output, no_df, runs, full).await,
-        Commands::BitmapDiag { drive, samples } => windows::cmd_bitmap_diag(drive, samples).await,
-        Commands::Save {
+        }) => windows::cmd_bench_all(output, no_df, runs, full).await,
+        Commands::BitmapDiag(args::BitmapDiagArgs { drive, samples }) => {
+            windows::cmd_bitmap_diag(drive, samples).await
+        }
+        Commands::Save(args::SaveArgs {
             drive,
             output,
-            no_compress,
-            compression_level,
-            raw,
-            iocp,
-            iocp_concurrency,
-            upcase,
-        } => {
+            compression,
+            content,
+        }) => {
+            let mode = windows::SaveMode::from(&content);
             // Resolve defaults: --upcase defaults to boot drive + "upcase.bin";
             // MFT save requires both --drive and --output.
-            let (resolved_drive, resolved_output) = if upcase {
+            let (resolved_drive, resolved_output) = if matches!(mode, windows::SaveMode::UpCase) {
                 let drive_letter = drive.unwrap_or_else(uffs_mft::platform::detect_boot_drive);
                 let output_path = output.unwrap_or_else(|| std::path::PathBuf::from("upcase.bin"));
                 (drive_letter, output_path)
@@ -103,35 +106,25 @@ pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
             windows::cmd_save(
                 resolved_drive,
                 &resolved_output,
-                !no_compress,
-                compression_level,
-                raw,
-                iocp,
-                iocp_concurrency,
-                upcase,
+                windows::Compression::from(&compression),
+                mode,
             )
             .await
         }
-        Commands::Load {
+        Commands::Load(args::LoadArgs {
             input,
             output,
-            info_only,
-            build_index,
-            debug_tree,
+            inspect,
             drive,
             forensic,
-        } => load::cmd_load(
-            &input,
-            output.as_deref(),
-            info_only,
-            build_index,
-            debug_tree,
-            drive,
-            forensic,
-        ),
-        Commands::BenchmarkMft { drive } => windows::cmd_benchmark_mft(drive).await,
-        Commands::BenchmarkIndex { drive } => windows::cmd_benchmark_index(drive).await,
-        Commands::BenchmarkIndexLean {
+        }) => load::cmd_load(&input, output.as_deref(), inspect, drive, forensic),
+        Commands::BenchmarkMft(args::BenchmarkMftArgs { drive }) => {
+            windows::cmd_benchmark_mft(drive).await
+        }
+        Commands::BenchmarkIndex(args::BenchmarkIndexArgs { drive }) => {
+            windows::cmd_benchmark_index(drive).await
+        }
+        Commands::BenchmarkIndexLean(args::BenchmarkIndexLeanArgs {
             drive,
             mode,
             no_bitmap,
@@ -140,7 +133,7 @@ pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
             io_size_kb,
             parallel_parse,
             parse_workers,
-        } => {
+        }) => {
             windows::cmd_benchmark_index_lean(drive, &mode, windows::BenchmarkIndexLeanOptions {
                 no_bitmap,
                 no_placeholders,
@@ -151,35 +144,43 @@ pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
             })
             .await
         }
-        Commands::BenchmarkTree {
+        Commands::BenchmarkTree(args::BenchmarkTreeArgs {
             drive,
             iterations,
             no_cache,
-        } => windows::cmd_benchmark_tree(drive, iterations, no_cache).await,
-        Commands::BenchmarkMultiVolume { drives } => {
+        }) => windows::cmd_benchmark_tree(drive, iterations, no_cache).await,
+        Commands::BenchmarkMultiVolume(args::BenchmarkMultiVolumeArgs { drives }) => {
             windows::cmd_benchmark_multi_volume(drives).await
         }
-        Commands::UsnInfo { drive } => windows::cmd_usn_info(drive).await,
-        Commands::UsnRead {
+        Commands::UsnInfo(args::UsnInfoArgs { drive }) => windows::cmd_usn_info(drive).await,
+        Commands::UsnRead(args::UsnReadArgs {
             drive,
             start_usn,
             limit,
-        } => windows::cmd_usn_read(drive, start_usn, limit).await,
-        Commands::IndexSave { drive, output } => windows::cmd_index_save(drive, &output).await,
-        Commands::IndexLoad { input } => windows::cmd_index_load(&input).await,
-        Commands::CacheStatus { clean, purge } => windows::cmd_cache_status(clean, purge).await,
-        Commands::CacheGet { drive, force, ttl } => windows::cmd_cache_get(drive, force, ttl).await,
-        Commands::CacheClear { drive, all } => windows::cmd_cache_clear(drive, all).await,
-        Commands::IndexUpdate {
+        }) => windows::cmd_usn_read(drive, start_usn, limit).await,
+        Commands::IndexSave(args::IndexSaveArgs { drive, output }) => {
+            windows::cmd_index_save(drive, &output).await
+        }
+        Commands::IndexLoad(args::IndexLoadArgs { input }) => windows::cmd_index_load(&input).await,
+        Commands::CacheStatus(args::CacheStatusArgs { clean, purge }) => {
+            windows::cmd_cache_status(clean, purge).await
+        }
+        Commands::CacheGet(args::CacheGetArgs { drive, force, ttl }) => {
+            windows::cmd_cache_get(drive, force, ttl).await
+        }
+        Commands::CacheClear(args::CacheClearArgs { drive, all }) => {
+            windows::cmd_cache_clear(drive, all).await
+        }
+        Commands::IndexUpdate(args::IndexUpdateArgs {
             drive,
             force_full,
             ttl,
-        } => windows::cmd_index_update(drive, force_full, ttl).await,
-        Commands::IndexAll {
+        }) => windows::cmd_index_update(drive, force_full, ttl).await,
+        Commands::IndexAll(args::IndexAllArgs {
             drives,
             no_cache,
             ttl,
-        } => windows::cmd_index_all(drives, no_cache, ttl).await,
+        }) => windows::cmd_index_all(drives, no_cache, ttl).await,
     }
 }
 
@@ -197,57 +198,52 @@ pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
 )]
 pub(crate) async fn dispatch_command(command: Commands) -> Result<()> {
     match command {
-        Commands::Load {
+        Commands::Load(args::LoadArgs {
             input,
             output,
-            info_only,
-            build_index,
-            debug_tree,
+            inspect,
             drive,
             forensic,
-        } => load::cmd_load(
-            &input,
-            output.as_deref(),
-            info_only,
-            build_index,
-            debug_tree,
-            drive,
-            forensic,
-        ),
-        Commands::Sysinfo { out, json } => sysinfo::run(out.as_deref(), json),
-        Commands::MetafileInfo { input } => metafile_info::cmd_metafile_info(&input),
-        Commands::ExtractMft { input, output } => extract_mft::cmd_extract_mft(&input, &output),
-        Commands::Verify {
+        }) => load::cmd_load(&input, output.as_deref(), inspect, drive, forensic),
+        Commands::Sysinfo(args::SysinfoArgs { out, json }) => sysinfo::run(out.as_deref(), json),
+        Commands::MetafileInfo(args::MetafileInfoArgs { input }) => {
+            metafile_info::cmd_metafile_info(&input)
+        }
+        Commands::ExtractMft(args::ExtractMftArgs { input, output }) => {
+            extract_mft::cmd_extract_mft(&input, &output)
+        }
+        Commands::Verify(args::VerifyArgs {
             left,
             right,
             columns,
-        } => verify::cmd_verify(&left, &right, &columns),
-        Commands::Metafile { .. }
-        | Commands::Capture { .. }
-        | Commands::Read { .. }
-        | Commands::Info { .. }
-        | Commands::Drives { .. }
-        | Commands::Bench { .. }
-        | Commands::BenchAll { .. }
-        | Commands::BitmapDiag { .. }
-        | Commands::Save { .. }
-        | Commands::BenchmarkMft { .. }
-        | Commands::BenchmarkIndex { .. }
-        | Commands::BenchmarkIndexLean { .. }
-        | Commands::BenchmarkTree { .. }
-        | Commands::BenchmarkMultiVolume { .. }
-        | Commands::UsnInfo { .. }
-        | Commands::UsnRead { .. }
-        | Commands::IndexSave { .. }
-        | Commands::IndexLoad { .. }
-        | Commands::CacheStatus { .. }
-        | Commands::CacheGet { .. }
-        | Commands::CacheClear { .. }
-        | Commands::IndexUpdate { .. }
-        | Commands::IndexAll { .. } => {
+        }) => verify::cmd_verify(&left, &right, &columns),
+        Commands::Metafile(..)
+        | Commands::Capture(..)
+        | Commands::Read(..)
+        | Commands::Info(..)
+        | Commands::Drives(..)
+        | Commands::Bench(..)
+        | Commands::BenchAll(..)
+        | Commands::BitmapDiag(..)
+        | Commands::Save(..)
+        | Commands::BenchmarkMft(..)
+        | Commands::BenchmarkIndex(..)
+        | Commands::BenchmarkIndexLean(..)
+        | Commands::BenchmarkTree(..)
+        | Commands::BenchmarkMultiVolume(..)
+        | Commands::UsnInfo(..)
+        | Commands::UsnRead(..)
+        | Commands::IndexSave(..)
+        | Commands::IndexLoad(..)
+        | Commands::CacheStatus(..)
+        | Commands::CacheGet(..)
+        | Commands::CacheClear(..)
+        | Commands::IndexUpdate(..)
+        | Commands::IndexAll(..) => {
             anyhow::bail!(
-                "This command requires Windows.
-                 Only the 'load' command works on macOS/Linux for parsing saved MFT files."
+                "This command reads a live NTFS volume and needs Windows.\n\
+                 On macOS and Linux, uffs-mft works on saved files: load, metafile-info, \
+                 extract-mft, verify and sysinfo."
             );
         }
     }

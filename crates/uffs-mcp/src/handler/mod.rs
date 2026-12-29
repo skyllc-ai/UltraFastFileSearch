@@ -363,13 +363,6 @@ impl ServerHandler for UffsMcpServer {
         .with_instructions(AGENT_INSTRUCTIONS.to_owned())
     }
 
-    #[cfg_attr(
-        feature = "streamable-http",
-        expect(
-            clippy::cognitive_complexity,
-            reason = "async match + await + iteration + logging contributes to Clippy score"
-        )
-    )]
     async fn on_roots_list_changed(&self, context: rmcp::service::NotificationContext<RoleServer>) {
         // Ask the client for the current list of roots. This match is the ONLY
         // place in uffs-mcp that speaks the SEP-2577-deprecated Roots wire API

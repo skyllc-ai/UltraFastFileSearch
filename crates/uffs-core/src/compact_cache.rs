@@ -997,7 +997,7 @@ fn rebuild_ext_names(
         .max()
         .map_or(0, usize::from);
     let mut table: Vec<Option<Box<str>>> = vec![None; max_id + 1];
-    if let Some(slot) = table.get_mut(0) {
+    if let Some(slot) = table.first_mut() {
         *slot = Some(Box::from(""));
     }
     let mut fold_buf = Vec::with_capacity(64);

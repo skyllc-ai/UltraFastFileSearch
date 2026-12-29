@@ -276,7 +276,8 @@ impl Default for McpConfig {
 
 /// Run the MCP server on stdin/stdout with the given configuration.
 ///
-/// Writes a PID file on start and removes it on exit.  Connects to the
+/// Writes no PID file: several stdio sessions, one per AI host, can run
+/// side by side (only the HTTP gateway writes one).  Connects to the
 /// UFFS daemon (auto-starting with forwarded args if needed), creates the
 /// [`handler::UffsMcpServer`], and serves MCP over stdio until the client
 /// disconnects or the idle timeout fires.
@@ -285,13 +286,6 @@ impl Default for McpConfig {
 ///
 /// Returns an error if the daemon connection fails or the MCP transport
 /// encounters an I/O error.
-#[cfg_attr(
-    feature = "streamable-http",
-    expect(
-        clippy::cognitive_complexity,
-        reason = "MCP server startup with daemon connect, idle timer, and transport orchestration"
-    )
-)]
 pub async fn run_mcp_server_with_config(config: &McpConfig) -> anyhow::Result<()> {
     info!(
         idle_timeout = config.idle_timeout_secs,
@@ -334,37 +328,47 @@ pub async fn run_mcp_server_with_config(config: &McpConfig) -> anyhow::Result<()
     // Serve MCP over stdin/stdout using rmcp's stdio transport.
     let transport = rmcp::transport::io::stdio();
     let service = server.serve(transport).await?;
+    wait_for_shutdown(service, &last_activity, config.idle_timeout_secs).await
+}
 
-    if config.idle_timeout_secs > 0 {
-        let timeout_secs = config.idle_timeout_secs;
-        let ct = service.cancellation_token();
-
-        // Race: transport close (client disconnect) vs sliding-window idle.
-        //
-        // `service.waiting()` takes ownership, so it cannot be used inside a
-        // loop.  Instead the sliding-window logic lives in a self-contained
-        // async helper (`wait_for_genuine_idle`) which only resolves once the
-        // idle window has truly expired.
-        tokio::select! {
-            result = service.waiting() => {
-                result?;
-                info!("MCP server shut down (client disconnected).");
-            }
-            () = wait_for_genuine_idle(&last_activity, timeout_secs) => {
-                info!(
-                    timeout_secs,
-                    "MCP server idle timeout — shutting down."
-                );
-                ct.cancel();
-            }
-        }
-    } else {
+/// Wait until the stdio client disconnects or, with a non-zero
+/// `timeout_secs`, until no MCP request has arrived for a full window.
+///
+/// The running service is taken by value: `waiting()` consumes it, and it
+/// is released as soon as that future resolves or the idle path drops it.
+async fn wait_for_shutdown(
+    service: rmcp::service::RunningService<rmcp::RoleServer, handler::UffsMcpServer>,
+    last_activity: &core::sync::atomic::AtomicU64,
+    timeout_secs: u64,
+) -> anyhow::Result<()> {
+    if timeout_secs == 0 {
         // No timeout — wait for client disconnect only.
         service.waiting().await?;
         info!("MCP server shut down cleanly.");
+        return Ok(());
     }
 
-    // PID file removed by _pid_guard drop.
+    let ct = service.cancellation_token();
+
+    // Race: transport close (client disconnect) vs sliding-window idle.
+    //
+    // `service.waiting()` takes ownership, so it cannot be used inside a
+    // loop.  Instead the sliding-window logic lives in a self-contained
+    // async helper (`wait_for_genuine_idle`) which only resolves once the
+    // idle window has truly expired.
+    tokio::select! {
+        result = service.waiting() => {
+            result?;
+            info!("MCP server shut down (client disconnected).");
+        }
+        () = wait_for_genuine_idle(last_activity, timeout_secs) => {
+            info!(
+                timeout_secs,
+                "MCP server idle timeout — shutting down."
+            );
+            ct.cancel();
+        }
+    }
     Ok(())
 }
 

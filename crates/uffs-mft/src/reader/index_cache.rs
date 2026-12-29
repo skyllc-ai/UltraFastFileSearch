@@ -42,7 +42,7 @@ impl MftReader {
     pub async fn read_index_cached(&self, ttl_seconds: u64) -> Result<crate::index::MftIndex> {
         use tracing::info;
 
-        use crate::cache::{CacheStatus, check_cache_status};
+        use crate::cache::{CacheStatus, FreshCache, check_cache_status};
 
         let drive = self.volume;
         tracing::debug!(drive = %drive, ttl_seconds, "[TRIP] reader::read_index_cached ENTER");
@@ -67,11 +67,12 @@ impl MftReader {
 
         // Check cache status
         match check_cache_status(drive, ttl_seconds) {
-            CacheStatus::Fresh {
-                index,
-                header,
-                age_seconds,
-            } => {
+            CacheStatus::Fresh(fresh) => {
+                let FreshCache {
+                    index,
+                    header,
+                    age_seconds,
+                } = *fresh;
                 tracing::debug!(drive = %drive, age_seconds, "[TRIP] reader::read_index_cached -> CACHE_HIT path");
                 info!(
                     drive = %drive,
@@ -258,7 +259,6 @@ impl MftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_index_cached(&self, _ttl_seconds: u64) -> Result<crate::index::MftIndex> {

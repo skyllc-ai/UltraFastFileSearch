@@ -85,7 +85,6 @@ impl MftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all_index_with_timing(

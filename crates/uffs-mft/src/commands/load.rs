@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
+use crate::cli::args::LoadInspectArgs;
 use crate::display::{clean_path_for_display, format_bytes, format_duration, format_number_commas};
 
 /// Returns the already-validated export output path.
@@ -37,16 +38,10 @@ fn required_output_path(output_path: Option<&Path>) -> Result<&Path> {
     clippy::single_call_fn,
     reason = "logical separation of load command implementation"
 )]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "bool params map directly to cli flags"
-)]
 pub(crate) fn cmd_load(
     input: &Path,
     output_path: Option<&Path>,
-    info_only: bool,
-    build_index: bool,
-    debug_tree: bool,
+    inspect: LoadInspectArgs,
     drive_override: Option<uffs_mft::platform::DriveLetter>,
     forensic: bool,
 ) -> Result<()> {
@@ -54,6 +49,12 @@ pub(crate) fn cmd_load(
 
     use uffs_mft::raw::LoadRawOptions;
     use uffs_mft::{MftReader, is_iocp_capture, load_raw_mft};
+
+    let LoadInspectArgs {
+        info_only,
+        build_index,
+        debug_tree,
+    } = inspect;
 
     // Validate arguments upfront - don't print anything if we're going to fail
     if !info_only && !build_index && !debug_tree && output_path.is_none() {
@@ -67,7 +68,15 @@ pub(crate) fn cmd_load(
         .with_context(|| format!("Failed to check format of {}", input.display()))?;
 
     if is_iocp {
-        return cmd_load_iocp(input, output_path, info_only, build_index, debug_tree);
+        // The tree-metrics trace walks a raw MFT record by record; an IOCP
+        // capture has no such path, and the flag used to be dropped here
+        // without a word.
+        anyhow::ensure!(
+            !debug_tree,
+            "--debug-tree reads a raw MFT file; {} is an IOCP capture (use --info-only or --build-index)",
+            input.display()
+        );
+        return cmd_load_iocp(input, output_path, info_only, build_index);
     }
 
     let start_time = Instant::now();
@@ -527,7 +536,6 @@ fn cmd_load_iocp(
     output_path: Option<&Path>,
     info_only: bool,
     build_index: bool,
-    _debug_tree: bool,
 ) -> Result<()> {
     use std::time::Instant;
 

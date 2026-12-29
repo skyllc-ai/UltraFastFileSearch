@@ -3,9 +3,9 @@
 
 //! CLI definitions for the `uffs-mft` binary.
 
-use std::path::PathBuf;
-
 use clap::{Parser, Subcommand, ValueEnum};
+
+pub(crate) mod args;
 
 /// Output format for the `info` and `drives` commands.
 ///
@@ -61,234 +61,51 @@ pub(crate) struct Cli {
 }
 
 /// Available subcommands for the `uffs-mft` CLI.
+///
+/// Each subcommand's flags live in a struct of their own (`cli::args`), so
+/// clap builds and parses one subcommand per function.
 #[derive(Subcommand)]
 pub(crate) enum Commands {
     /// Read MFT from a drive and export to Parquet
-    Read {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Output file path (Parquet format)
-        #[arg(short, long)]
-        output: PathBuf,
-
-        /// Read mode: auto, parallel, streaming, prefetch
-        /// - auto: Select based on drive type (SSD→parallel, HDD→prefetch)
-        /// - parallel: Read all chunks then parse in parallel (best for SSD)
-        /// - streaming: Sequential reads with immediate parsing (lower memory)
-        /// - prefetch: Double-buffered reads for I/O overlap (best for HDD)
-        #[arg(short, long, default_value = "auto")]
-        mode: String,
-
-        /// Merge extension records for complete data (slower).
-        /// By default, extension records (~1% of files with many hard
-        /// links/ADS) are skipped for ~15-25% faster reads.
-        #[arg(long)]
-        full: bool,
-
-        /// Output one row per unique FRS instead of expanding hard links.
-        /// By default, hard links are expanded to separate rows (matching
-        /// Explorer). Use this flag for power users who want to
-        /// count unique files, not paths.
-        #[arg(long)]
-        unique: bool,
-
-        /// Include forensic records (deleted, corrupt, extension records).
-        /// Adds `is_deleted`, `is_corrupt`, `is_extension`, `base_frs` columns.
-        /// WARNING: May significantly increase output size (10-50% more rows).
-        #[arg(long)]
-        forensic: bool,
-    },
+    Read(args::ReadArgs),
 
     /// Show MFT information for a drive
-    Info {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Perform deep scan (reads all MFT records for detailed statistics)
-        #[arg(long)]
-        deep: bool,
-
-        /// Disable bitmap optimization (read ALL records, not just in-use
-        /// ones). Use this to debug if bitmap is causing records to be
-        /// skipped incorrectly.
-        #[arg(long)]
-        no_bitmap: bool,
-
-        /// Output one row per unique FRS instead of expanding hard links.
-        /// By default, hard links are expanded to separate rows (matching
-        /// Explorer). Use this flag for power users who want to
-        /// count unique files, not paths.
-        #[arg(long)]
-        unique: bool,
-
-        /// Output format: `human` (default), `table`, or `json`.
-        #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
-        format: OutputFormat,
-    },
+    Info(args::InfoArgs),
 
     /// List all available NTFS drives
-    Drives {
-        /// Output format: `human`/`table` (default table) or `json`.
-        #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
-        format: OutputFormat,
-    },
+    Drives(args::DrivesArgs),
 
     /// Probe the capture host: OS class (client/server), elevation, VSS
     /// availability, and per-drive media/geometry. Runs before a capture and
     /// records the machine the capture was taken on.
-    Sysinfo {
-        /// Write the report to this file (also printed to stdout).
-        #[arg(short, long)]
-        out: Option<PathBuf>,
-
-        /// Emit machine-readable JSON instead of the text report (Windows
-        /// only).
-        #[arg(long)]
-        json: bool,
-    },
+    Sysinfo(args::SysinfoArgs),
 
     /// Save an NTFS metafile ($Boot, ...) for offline analysis
-    Metafile {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Which metafile to capture
-        #[arg(short, long, value_enum)]
-        kind: MetafileKind,
-
-        /// Output file path
-        #[arg(short, long)]
-        output: PathBuf,
-    },
+    Metafile(args::MetafileArgs),
 
     /// Capture all NTFS metafiles for a drive into a hashed, manifested bundle
-    Capture {
-        /// Drive letter (e.g., C, D, E). Required unless `--all-drives` is set.
-        #[arg(short, long)]
-        drive: Option<uffs_mft::platform::DriveLetter>,
-
-        /// Output directory (bundle written to `<out>/drive_<x>/`)
-        #[arg(short, long)]
-        out: PathBuf,
-
-        /// Capture every eligible NTFS volume, each into its own
-        /// `<out>/drive_<x>/` subfolder.
-        #[arg(long)]
-        all_drives: bool,
-
-        /// Also pack each drive bundle into a `<dir>.tar.zst`
-        /// (extract with `tar --zstd -xf`).
-        #[arg(long)]
-        zip: bool,
-
-        /// With `--zip`, split the archive into parts of this many GiB
-        /// (`<dir>.tar.zst.NNN`). 0 = no split.
-        #[arg(long, default_value_t = 0, value_name = "GIB")]
-        split_gib: u64,
-    },
+    Capture(args::CaptureArgs),
 
     /// Inspect a captured NTFS metafile offline (header + $Boot geometry, ...)
-    MetafileInfo {
-        /// Path to a captured metafile (from `metafile` or `capture`)
-        #[arg(short, long)]
-        input: PathBuf,
-    },
+    MetafileInfo(args::MetafileInfoArgs),
 
     /// Extract the raw `$MFT` from a captured `.bin` (decompress + strip
     /// header) into a byte-exact `$MFT` other tools (analyzeMFT, MFT2CSV,
     /// ntfstool) can read. Cross-platform.
-    ExtractMft {
-        /// Captured `.bin` (e.g. `C_mft.bin` from `capture`).
-        #[arg(short, long)]
-        input: PathBuf,
-
-        /// Output path for the raw `$MFT`.
-        #[arg(short, long)]
-        output: PathBuf,
-    },
+    ExtractMft(args::ExtractMftArgs),
 
     /// Compare two MFT CSV exports (from `load`) for parity — e.g. Rust on
     /// Windows vs macOS, or Rust vs a C++ golden. Exits non-zero on mismatch.
-    Verify {
-        /// First CSV export.
-        #[arg(short, long)]
-        left: PathBuf,
-
-        /// Second CSV export.
-        #[arg(short, long)]
-        right: PathBuf,
-
-        /// Columns to compare (matched by header name; default: all columns of
-        /// `--left`). Comma-separated, e.g. `frs,parent_frs,name,size`.
-        #[arg(long, value_delimiter = ',')]
-        columns: Vec<String>,
-    },
+    Verify(args::VerifyArgs),
 
     /// Benchmark MFT reading with detailed phase timing
-    Bench {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Output results as JSON (for scripting)
-        #[arg(long)]
-        json: bool,
-
-        /// Skip `DataFrame` building (measure I/O + parse only)
-        #[arg(long)]
-        no_df: bool,
-
-        /// Number of runs for averaging (default: 1)
-        #[arg(long, default_value = "1")]
-        runs: u32,
-
-        /// Read mode: auto, parallel, streaming, prefetch
-        #[arg(short, long, default_value = "auto")]
-        mode: String,
-
-        /// Merge extension records for complete data (slower).
-        /// By default, extension records (~1% of files) are skipped for faster
-        /// reads.
-        #[arg(long)]
-        full: bool,
-    },
+    Bench(args::BenchArgs),
 
     /// Benchmark ALL NTFS drives and save results to a file
-    BenchAll {
-        /// Output file path (JSON format, default:
-        /// `uffs_benchmark_YYYYMMDD_HHMMSS.json`)
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-
-        /// Skip `DataFrame` building (measure I/O + parse only)
-        #[arg(long)]
-        no_df: bool,
-
-        /// Number of runs per drive for averaging (default: 1)
-        #[arg(long, default_value = "1")]
-        runs: u32,
-
-        /// Merge extension records for complete data (slower).
-        /// By default, extension records (~1% of files) are skipped for faster
-        /// reads.
-        #[arg(long)]
-        full: bool,
-    },
+    BenchAll(args::BenchAllArgs),
 
     /// Diagnose MFT bitmap to investigate record skipping
-    BitmapDiag {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Show sample of individual record states
-        #[arg(long)]
-        samples: bool,
-    },
+    BitmapDiag(args::BitmapDiagArgs),
 
     /// Save MFT bytes to a file for offline analysis
     ///
@@ -301,51 +118,7 @@ pub(crate) enum Commands {
     /// uffs-mft save --upcase                  # Boot drive → upcase.bin
     /// uffs-mft save --upcase -d D -o D_upcase.bin
     /// ```
-    Save {
-        /// Drive letter to read MFT from (e.g., C, D, E).
-        /// Required for MFT save; defaults to boot drive for --upcase.
-        #[arg(short, long, value_name = "LETTER")]
-        drive: Option<uffs_mft::platform::DriveLetter>,
-
-        /// Output file path.
-        /// Required for MFT save; defaults to `upcase.bin` for --upcase.
-        #[arg(short, long, value_name = "FILE")]
-        output: Option<PathBuf>,
-
-        /// Disable compression (default: compressed with zstd)
-        #[arg(long)]
-        no_compress: bool,
-
-        /// Compression level (1-22, default 3)
-        #[arg(long, default_value = "3")]
-        compression_level: i32,
-
-        /// Raw compatibility mode: output raw MFT bytes without header.
-        /// This format is compatible with other MFT tools like analyzeMFT,
-        /// MFT2CSV. Note: --raw implies --no-compress.
-        #[arg(long)]
-        raw: bool,
-
-        /// IOCP capture mode: save chunks in IOCP completion order.
-        /// This captures the non-deterministic order in which Windows IOCP
-        /// delivers completed reads, enabling realistic testing of parsers
-        /// on non-Windows systems. Uses UFFS-IOCP format.
-        #[arg(long)]
-        iocp: bool,
-
-        /// IOCP concurrency level (number of reads in flight).
-        /// Only used with --iocp. Default: 8.
-        #[arg(long, default_value = "8")]
-        iocp_concurrency: usize,
-
-        /// Save the 128 KB `$UpCase` table instead of the full MFT.
-        ///
-        /// Reads FRS 10 from the MFT on the live volume, parses its
-        /// DATA attribute data runs, reads the referenced clusters,
-        /// and saves the raw `[u16; 65_536]` table to the output file.
-        #[arg(long)]
-        upcase: bool,
-    },
+    Save(args::SaveArgs),
 
     /// Load MFT from a saved file and export to parquet/csv
     ///
@@ -364,39 +137,7 @@ pub(crate) enum Commands {
     /// uffs-mft load mft_c.raw --drive C -o output.csv  # Raw NTFS format
     /// uffs-mft load mft_c.iocp -o output.csv  # IOCP capture format
     /// ```
-    Load {
-        /// Input raw MFT file path (created with 'save' command or other tools)
-        #[arg(value_name = "FILE")]
-        input: PathBuf,
-
-        /// Output file path (.parquet or .csv based on extension)
-        #[arg(short, long, value_name = "FILE")]
-        output: Option<PathBuf>,
-
-        /// Show info about the raw MFT file only (don't export)
-        #[arg(long)]
-        info_only: bool,
-
-        /// Build `MftIndex` and show tree metrics (for debugging)
-        #[arg(long)]
-        build_index: bool,
-
-        /// Debug tree metrics computation (detailed hardlink handling output)
-        #[arg(long)]
-        debug_tree: bool,
-
-        /// Volume letter for path resolution (e.g., C, D, E).
-        /// Required for raw NTFS files that don't have this info in header.
-        /// For UFFS-MFT format files, this overrides the stored volume letter.
-        #[arg(short, long, value_name = "LETTER")]
-        drive: Option<uffs_mft::platform::DriveLetter>,
-
-        /// Include forensic records (deleted, corrupt, extension records).
-        /// Adds `is_deleted`, `is_corrupt`, `is_extension`, `base_frs` columns.
-        /// WARNING: May significantly increase output size (10-50% more rows).
-        #[arg(long)]
-        forensic: bool,
-    },
+    Load(args::LoadArgs),
 
     /// Raw MFT read benchmark (aligned with the reference `--benchmark-mft`
     /// output)
@@ -411,11 +152,7 @@ pub(crate) enum Commands {
     /// uffs-mft benchmark-mft --drive C
     /// uffs-mft benchmark-mft -d S
     /// ```
-    BenchmarkMft {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-    },
+    BenchmarkMft(args::BenchmarkMftArgs),
 
     /// Full index build benchmark (aligned with the reference
     /// `--benchmark-index` output)
@@ -429,11 +166,7 @@ pub(crate) enum Commands {
     /// uffs-mft benchmark-index --drive C
     /// uffs-mft benchmark-index -d S
     /// ```
-    BenchmarkIndex {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-    },
+    BenchmarkIndex(args::BenchmarkIndexArgs),
 
     /// Lean index build benchmark (no `DataFrame` overhead)
     ///
@@ -448,61 +181,7 @@ pub(crate) enum Commands {
     /// uffs-mft benchmark-index-lean -d S
     /// uffs-mft benchmark-index-lean -d S --mode pipelined-parallel
     /// ```
-    BenchmarkIndexLean {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Read mode: auto, parallel, streaming, prefetch, pipelined,
-        /// pipelined-parallel
-        /// - auto: Select based on drive type (SSD→parallel,
-        ///   HDD→pipelined-parallel)
-        /// - parallel: Read all chunks then parse in parallel (best for SSD)
-        /// - streaming: Sequential reads with immediate parsing (lower memory)
-        /// - prefetch: Double-buffered reads for I/O overlap
-        /// - pipelined: I/O+CPU overlap with single-threaded parsing
-        /// - pipelined-parallel: I/O+CPU overlap with multi-core parsing (best
-        ///   for HDD)
-        #[arg(short, long, default_value = "auto")]
-        mode: String,
-
-        /// Disable MFT bitmap optimization (read entire MFT sequentially).
-        /// Sequential reads may be faster than seeking to skip unused records
-        /// on HDD.
-        #[arg(long)]
-        no_bitmap: bool,
-
-        /// Disable placeholder creation for missing parent directories.
-        /// Without placeholders, paths are resolved lazily. Disabling saves
-        /// ~15% of CPU time.
-        #[arg(long)]
-        no_placeholders: bool,
-
-        /// Number of concurrent I/O operations (reads in flight).
-        /// Default: auto (2 for HDD, 8 for SSD, 32 for `NVMe`).
-        /// Use this to experiment with I/O parallelism.
-        #[arg(long)]
-        concurrency: Option<usize>,
-
-        /// I/O chunk size in KB (e.g., 1024 = 1MB, 2048 = 2MB, 4096 = 4MB).
-        /// Default: auto (1MB for HDD, 2MB for SSD, 4MB for `NVMe`).
-        /// Larger chunks reduce syscall overhead but increase latency per
-        /// completion.
-        #[arg(long)]
-        io_size_kb: Option<usize>,
-
-        /// Enable parallel parsing (M3 optimization).
-        /// Uses worker threads to parse MFT records in parallel with I/O.
-        /// Beneficial for `NVMe` drives where I/O is faster than parsing.
-        /// Default: auto (enabled for `NVMe`, disabled for HDD/SSD).
-        #[arg(long)]
-        parallel_parse: bool,
-
-        /// Number of parsing worker threads (only used with --parallel-parse).
-        /// Default: number of CPU cores.
-        #[arg(long)]
-        parse_workers: Option<usize>,
-    },
+    BenchmarkIndexLean(args::BenchmarkIndexLeanArgs),
 
     /// Benchmark tree metrics computation in isolation.
     ///
@@ -520,21 +199,7 @@ pub(crate) enum Commands {
     /// uffs-mft benchmark-tree -d C --iterations 5
     /// uffs-mft benchmark-tree -d C --no-cache
     /// ```
-    BenchmarkTree {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Number of iterations to run (for averaging).
-        /// Default: 3
-        #[arg(short, long, default_value = "3")]
-        iterations: usize,
-
-        /// Skip cache and build fresh index from disk.
-        /// By default, uses cached index if available.
-        #[arg(long)]
-        no_cache: bool,
-    },
+    BenchmarkTree(args::BenchmarkTreeArgs),
 
     /// Benchmark multi-volume indexing using single IOCP (M4 optimization).
     ///
@@ -548,11 +213,7 @@ pub(crate) enum Commands {
     /// uffs-mft benchmark-multi-volume --drives C,D,S
     /// uffs-mft benchmark-multi-volume -d C,F
     /// ```
-    BenchmarkMultiVolume {
-        /// Comma-separated list of drive letters (e.g., C,D,S)
-        #[arg(short, long, value_delimiter = ',')]
-        drives: Vec<uffs_mft::platform::DriveLetter>,
-    },
+    BenchmarkMultiVolume(args::BenchmarkMultiVolumeArgs),
 
     /// Query USN Journal information for a drive (M5 optimization).
     ///
@@ -564,11 +225,7 @@ pub(crate) enum Commands {
     /// ```text
     /// uffs-mft usn-info --drive C
     /// ```
-    UsnInfo {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-    },
+    UsnInfo(args::UsnInfoArgs),
 
     /// Read recent USN Journal changes for a drive (M5 optimization).
     ///
@@ -582,19 +239,7 @@ pub(crate) enum Commands {
     /// uffs-mft usn-read --drive C --start-usn 12345678
     /// uffs-mft usn-read --drive C --limit 100
     /// ```
-    UsnRead {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Starting USN (default: read from journal start)
-        #[arg(long)]
-        start_usn: Option<i64>,
-
-        /// Maximum number of records to display (default: 50)
-        #[arg(long, default_value = "50")]
-        limit: usize,
-    },
+    UsnRead(args::UsnReadArgs),
 
     /// Save index to disk for incremental updates (M5 optimization).
     ///
@@ -606,15 +251,7 @@ pub(crate) enum Commands {
     /// ```text
     /// uffs-mft index-save --drive C --output c_index.uffs
     /// ```
-    IndexSave {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Output file path
-        #[arg(short, long)]
-        output: PathBuf,
-    },
+    IndexSave(args::IndexSaveArgs),
 
     /// Load index from disk and show info (M5 optimization).
     ///
@@ -625,11 +262,7 @@ pub(crate) enum Commands {
     /// ```text
     /// uffs-mft index-load --input c_index.uffs
     /// ```
-    IndexLoad {
-        /// Input file path
-        #[arg(short, long)]
-        input: PathBuf,
-    },
+    IndexLoad(args::IndexLoadArgs),
 
     /// Show cache status and manage cached indices (M5 optimization).
     ///
@@ -643,15 +276,7 @@ pub(crate) enum Commands {
     /// uffs-mft cache-status --clean
     /// uffs-mft cache-status --purge
     /// ```
-    CacheStatus {
-        /// Remove expired cache files
-        #[arg(long)]
-        clean: bool,
-
-        /// Remove ALL cache files
-        #[arg(long)]
-        purge: bool,
-    },
+    CacheStatus(args::CacheStatusArgs),
 
     /// Get or refresh a cached index for a drive (M5 optimization).
     ///
@@ -664,19 +289,7 @@ pub(crate) enum Commands {
     /// uffs-mft cache-get --drive C
     /// uffs-mft cache-get --drive C --force
     /// ```
-    CacheGet {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Force rebuild even if cache is fresh
-        #[arg(long)]
-        force: bool,
-
-        /// Custom TTL in seconds (default: 600 = 10 minutes)
-        #[arg(long)]
-        ttl: Option<u64>,
-    },
+    CacheGet(args::CacheGetArgs),
 
     /// Clear cached indices (M5 optimization).
     ///
@@ -689,15 +302,7 @@ pub(crate) enum Commands {
     /// uffs-mft cache-clear --drive C
     /// uffs-mft cache-clear --all
     /// ```
-    CacheClear {
-        /// Drive letter to clear (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: Option<uffs_mft::platform::DriveLetter>,
-
-        /// Clear ALL cached indices
-        #[arg(long)]
-        all: bool,
-    },
+    CacheClear(args::CacheClearArgs),
 
     /// Incremental index update using USN Journal (M5 optimization).
     ///
@@ -710,19 +315,7 @@ pub(crate) enum Commands {
     /// uffs-mft index-update --drive C
     /// uffs-mft index-update --drive C --force-full
     /// ```
-    IndexUpdate {
-        /// Drive letter (e.g., C, D, E)
-        #[arg(short, long)]
-        drive: uffs_mft::platform::DriveLetter,
-
-        /// Force full MFT scan instead of incremental update
-        #[arg(long)]
-        force_full: bool,
-
-        /// Custom TTL in seconds (default: 600 = 10 minutes)
-        #[arg(long)]
-        ttl: Option<u64>,
-    },
+    IndexUpdate(args::IndexUpdateArgs),
 
     /// Index ALL NTFS drives in parallel (optimized lean index path).
     ///
@@ -741,17 +334,5 @@ pub(crate) enum Commands {
     /// uffs-mft index-all --no-cache
     /// uffs-mft index-all --ttl 300
     /// ```
-    IndexAll {
-        /// Comma-separated list of drive letters (default: all NTFS drives)
-        #[arg(short, long, value_delimiter = ',')]
-        drives: Option<Vec<uffs_mft::platform::DriveLetter>>,
-
-        /// Skip cache (always read fresh from disk, still saves to cache)
-        #[arg(long)]
-        no_cache: bool,
-
-        /// Cache TTL in seconds (default: 600 = 10 minutes)
-        #[arg(long, default_value = "600")]
-        ttl: u64,
-    },
+    IndexAll(args::IndexAllArgs),
 }

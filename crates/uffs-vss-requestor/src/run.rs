@@ -199,14 +199,7 @@ pub(crate) fn run() -> anyhow::Result<()> {
     let session = match create_snapshot_with_retry(&args.volume_path) {
         Ok((session, descriptor)) => {
             debug_log("snapshot created; writing Ready event");
-            protocol::write_event(&mut writer, &HelperEvent::Ready {
-                snapshot_set_id: descriptor.snapshot_set_id,
-                snapshot_id: descriptor.snapshot_id,
-                provider_id: descriptor.provider_id,
-                original_volume_name: descriptor.original_volume_name,
-                snapshot_device_object: descriptor.snapshot_device_object,
-                created_at_unix_ms: descriptor.created_at_unix_ms,
-            })?;
+            protocol::write_event(&mut writer, &HelperEvent::Ready(Box::new(descriptor)))?;
             session
         }
         Err(err) => {

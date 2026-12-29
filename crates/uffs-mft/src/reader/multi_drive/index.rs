@@ -9,7 +9,7 @@ use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
 use super::{MultiDriveMftReader, drive_reader_budget};
-use crate::cache::{CacheStatus, check_cache_status, save_to_cache};
+use crate::cache::{CacheStatus, FreshCache, check_cache_status, save_to_cache};
 use crate::error::{MftError, Result};
 use crate::index::{IndexHeader, MftIndex};
 use crate::platform::VolumeHandle;
@@ -129,11 +129,14 @@ impl MultiDriveMftReader {
         ttl_seconds: u64,
     ) -> Result<MftIndex> {
         match check_cache_status(drive, ttl_seconds) {
-            CacheStatus::Fresh {
-                index,
-                header,
-                age_seconds,
-            } => Self::serve_fresh_cache(drive, index, header, age_seconds).await,
+            CacheStatus::Fresh(fresh) => {
+                let FreshCache {
+                    index,
+                    header,
+                    age_seconds,
+                } = *fresh;
+                Self::serve_fresh_cache(drive, index, header, age_seconds).await
+            }
             CacheStatus::Stale { age_seconds } => {
                 info!(
                     drive = %drive,

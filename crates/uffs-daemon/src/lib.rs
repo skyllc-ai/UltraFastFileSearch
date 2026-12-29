@@ -61,9 +61,6 @@
 //! `docs/architecture/code-quality/concurrency_policy.md` for the
 //! workspace contract.
 
-// Enable unstable Windows Unix domain socket support (Windows 10 1803+).
-#![cfg_attr(windows, feature(windows_unix_domain_sockets))]
-
 extern crate alloc;
 
 // Linked for this crate's binary target(s), which call

@@ -39,10 +39,6 @@
     clippy::items_after_statements,
     reason = "local `mod` items keep typed Win32 IOCTL structs adjacent to their sole call site for readability"
 )]
-#![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "save commands take `--no-bitmap`, `--no-placeholders`, `--full`, `--json` flag bools mirroring CLI args; bundling into a struct duplicates the clap-derive layout"
-)]
 
 use std::path::Path;
 
@@ -50,40 +46,89 @@ use anyhow::{Context as _, Result};
 use tracing::info;
 use uffs_mft::{u64_to_f64, usize_to_u64};
 
+use crate::cli::args::{CompressionArgs, SaveContentArgs};
 use crate::display::{clean_path_for_display, format_bytes, format_duration, format_number_commas};
 
 // ============================================================================
 // Save/Load Raw MFT Commands
 // ============================================================================
 
+/// What `uffs-mft save` writes. `--upcase` wins over `--iocp`, which wins
+/// over `--raw`, as it always did when more than one was given.
+#[derive(Clone, Copy)]
+pub(crate) enum SaveMode {
+    /// `--upcase`: the 128 KB `$UpCase` table.
+    UpCase,
+    /// `--iocp`: the MFT, its chunks in IOCP completion order.
+    Iocp {
+        /// Number of reads in flight.
+        concurrency: usize,
+    },
+    /// `--raw`: the MFT's bytes with no header, uncompressed, for other
+    /// MFT tools.
+    RawMft,
+    /// The MFT in the UFFS-MFT container.
+    Mft,
+}
+
+impl From<&SaveContentArgs> for SaveMode {
+    fn from(flags: &SaveContentArgs) -> Self {
+        if flags.upcase {
+            Self::UpCase
+        } else if flags.iocp {
+            Self::Iocp {
+                concurrency: flags.iocp_concurrency,
+            }
+        } else if flags.raw {
+            Self::RawMft
+        } else {
+            Self::Mft
+        }
+    }
+}
+
+/// zstd compression of a saved file.
+#[derive(Clone, Copy)]
+pub(crate) struct Compression {
+    /// Whether the file is compressed at all.
+    pub(crate) enabled: bool,
+    /// zstd level, 1-22.
+    pub(crate) level: i32,
+}
+
+impl From<&CompressionArgs> for Compression {
+    fn from(flags: &CompressionArgs) -> Self {
+        Self {
+            enabled: !flags.no_compress,
+            level: flags.compression_level,
+        }
+    }
+}
+
 /// Save MFT bytes (or `$UpCase` table) to a file for offline analysis.
 #[cfg(windows)]
-#[expect(clippy::too_many_arguments, reason = "CLI command with many options")]
 pub(crate) async fn cmd_save(
     drive: uffs_mft::platform::DriveLetter,
     output: &Path,
-    compress: bool,
-    compression_level: i32,
-    raw_compat: bool,
-    iocp_mode: bool,
-    iocp_concurrency: usize,
-    upcase: bool,
+    compression: Compression,
+    mode: SaveMode,
 ) -> Result<()> {
     use std::time::Instant;
 
     use uffs_mft::platform::{VolumeHandle, detect_drive_type};
 
-    // $UpCase mode: save only the 128 KB uppercase mapping table.
-    // Always saves as plain binary (64-byte header + raw table) — no
-    // encryption.
-    if upcase {
-        return cmd_save_upcase(drive, output).await;
-    }
-
-    // IOCP mode uses a different code path
-    if iocp_mode {
-        return cmd_save_iocp(drive, output, compress, compression_level, iocp_concurrency).await;
-    }
+    let raw_compat = match mode {
+        // $UpCase mode: save only the 128 KB uppercase mapping table.
+        // Always saves as plain binary (64-byte header + raw table) — no
+        // encryption.
+        SaveMode::UpCase => return cmd_save_upcase(drive, output).await,
+        // IOCP mode uses a different code path
+        SaveMode::Iocp { concurrency } => {
+            return cmd_save_iocp(drive, output, compression, concurrency).await;
+        }
+        SaveMode::RawMft => true,
+        SaveMode::Mft => false,
+    };
 
     use uffs_mft::{MftReader, SaveRawOptions};
 
@@ -126,8 +171,8 @@ pub(crate) async fn cmd_save(
 
     // Raw compat mode implies no compression
     let options = SaveRawOptions {
-        compress: if raw_compat { false } else { compress },
-        compression_level,
+        compress: compression.enabled && !raw_compat,
+        compression_level: compression.level,
         volume_letter: drive,
         raw_compat,
         // `save` doesn't compute the root reserved-cluster adjustment;
@@ -216,8 +261,7 @@ pub(crate) async fn cmd_save(
 async fn cmd_save_iocp(
     drive: uffs_mft::platform::DriveLetter,
     output: &Path,
-    compress: bool,
-    compression_level: i32,
+    compression: Compression,
     concurrency: usize,
 ) -> Result<()> {
     use std::time::Instant;
@@ -257,8 +301,8 @@ async fn cmd_save_iocp(
     // Create capture options
     let reserved_alloc = vol_data.reserved_allocated_bytes();
     let options = IocpCaptureOptions {
-        compress,
-        compression_level,
+        compress: compression.enabled,
+        compression_level: compression.level,
         volume_letter: drive,
         // IOCP concurrency is bounded by the CLI parser (max 255); the
         // saturating `try_from` fallback is unreachable for valid CLI
@@ -298,7 +342,7 @@ async fn cmd_save_iocp(
         format_bytes(header.total_data_size)
     );
     if header.is_compressed() {
-        println!("  Compression:          zstd (level {compression_level})");
+        println!("  Compression:          zstd (level {})", compression.level);
     } else {
         println!("  Compression:          none");
     }

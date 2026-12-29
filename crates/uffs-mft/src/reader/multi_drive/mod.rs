@@ -106,7 +106,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all(&self) -> Result<DataFrame> {
@@ -122,7 +121,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature and by-value callback mirror the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_with_progress<F>(&self, _callback: F) -> Result<DataFrame>
@@ -141,7 +139,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all_detailed(&self) -> Result<Vec<DriveReadResult>> {
@@ -157,7 +154,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all_index(&self) -> Result<Vec<crate::index::MftIndex>> {
@@ -173,7 +169,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature and by-value callback mirror the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all_index_with_progress<F>(
@@ -195,7 +190,6 @@ impl MultiDriveMftReader {
     #[cfg(not(windows))]
     #[expect(
         clippy::unused_async,
-        clippy::unused_async_trait_impl,
         reason = "async signature mirrors the Windows impl for cross-cfg API parity"
     )]
     pub async fn read_all_index_cached(

@@ -658,7 +658,7 @@ fn drive_with_full_ext_names_table() -> DriveCompactIndex {
     let mut ext_names: Vec<Box<str>> = (0..u16::MAX)
         .map(|i| Box::from(format!("ext{i}")))
         .collect();
-    if let Some(slot) = ext_names.get_mut(0) {
+    if let Some(slot) = ext_names.first_mut() {
         *slot = Box::from("");
     }
 
