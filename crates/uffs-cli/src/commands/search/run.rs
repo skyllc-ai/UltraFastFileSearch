@@ -320,11 +320,25 @@ fn write_aggregation_values(
     // and pass the slice to the helper.  Allocation is one per
     // aggregation bucket, which is trivial compared to the
     // aggregation itself.
-    let agg_values: Vec<serde_json::Value> = aggregations
+    let agg_values = aggregations
         .iter()
-        .filter_map(|agg| serde_json::to_value(agg).ok())
-        .collect();
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| "Failed to encode an aggregation result")?;
     write_aggregations(&agg_values, args)
+}
+
+/// Re-encode typed rows as JSON values for the per-row writer.
+///
+/// A row that cannot be encoded fails the search.  Leaving it out would
+/// print fewer rows than matched, with nothing to say so.
+fn encode_rows(
+    rows: &[uffs_client::protocol::response::SearchRow],
+) -> Result<Vec<serde_json::Value>> {
+    rows.iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| "Failed to encode a result row")
 }
 
 /// Write the daemon's search payload to stdout, picking the fastest
@@ -404,25 +418,18 @@ fn write_search_payload(
             // duplicating the column-resolution logic.
             let shmem_resp = uffs_client::shmem::read_search_results(std::path::Path::new(&path))
                 .with_context(|| format!("Failed to read shmem_rows from {path}"))?;
-            let row_values: Vec<serde_json::Value> = shmem_resp
+            let rows = shmem_resp
                 .payload
                 .into_inline_rows()
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|row| serde_json::to_value(row).ok())
-                .collect();
-            write_row_values(&row_values, args, target)?;
+                .with_context(|| format!("{path} does not hold result rows"))?;
+            write_row_values(&encode_rows(&rows)?, args, target)?;
         }
         SearchPayload::InlineRows(rows) => {
             // Traditional per-row format dispatch.  `write_rows`
             // accepts `&[serde_json::Value]` for format flexibility
             // (extract_field, parity-compat, drilldown), so re-
             // serialise the typed rows once up front.
-            let row_values: Vec<serde_json::Value> = rows
-                .iter()
-                .filter_map(|row| serde_json::to_value(row).ok())
-                .collect();
-            write_row_values(&row_values, args, target)?;
+            write_row_values(&encode_rows(&rows)?, args, target)?;
         }
     }
     Ok(())
@@ -444,10 +451,46 @@ fn write_row_values(
 mod tests {
     use uffs_client::protocol::SearchParams;
 
-    use super::{OutputMode, check_command_line, daemon_args};
+    use super::{OutputMode, check_command_line, daemon_args, encode_rows};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// A result row as the daemon sends it, named `name`.
+    fn row(name: &str) -> uffs_client::protocol::response::SearchRow {
+        uffs_client::protocol::response::SearchRow {
+            drive: uffs_mft::platform::DriveLetter::C,
+            path: format!("C:\\{name}"),
+            name: name.to_owned(),
+            size: 1,
+            is_directory: false,
+            modified: 0,
+            created: 0,
+            accessed: 0,
+            flags: 0,
+            allocated: 0,
+            descendants: 0,
+            treesize: 0,
+            tree_allocated: 0,
+            malformed: false,
+            malformed_path: false,
+            name_hex: None,
+            file_reference: 0,
+        }
+    }
+
+    /// The per-row writer gets one value for every row, in the order the
+    /// daemon sent them.
+    #[test]
+    fn every_row_is_encoded_in_order() {
+        let rows = [row("a.txt"), row("b.txt"), row("c.txt")];
+        let values = encode_rows(&rows).expect("rows encode");
+        let names: Vec<_> = values
+            .iter()
+            .map(|value| value.get("name").and_then(serde_json::Value::as_str))
+            .collect();
+        assert_eq!(names, [Some("a.txt"), Some("b.txt"), Some("c.txt")]);
     }
 
     /// What the CLI says about `typed` before it contacts a daemon.
