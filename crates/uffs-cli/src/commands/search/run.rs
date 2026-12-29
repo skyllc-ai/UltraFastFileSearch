@@ -48,24 +48,13 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    // Command-typo hint. If the first token is a `--`-flag that the shared
-    // parser rejects AND it is a near-miss of a management command, surface a
-    // "did you mean" hint up front instead of spinning up the daemon only for
-    // it to return a bare unknown-flag error. The CLI suggests over ITS own
-    // command set; flag validation stays in `uffs_client::from_cli_args`, so
-    // the daemon never learns CLI commands (design: cli-grammar.md §6).
-    if let Some(first) = args.first()
-        && first.starts_with("--")
-        && dispatch::Command::from_token(first).is_none()
-        && let Err(uffs_client::protocol::cli_args::Error::UnknownFlag { flag }) =
-            uffs_client::protocol::SearchParams::from_cli_args(args)
-        && let Some(command) = dispatch::suggest_command(&flag)
-    {
-        anyhow::bail!(
-            "`{flag}` is not a known search flag.\n\
-             Did you mean the command `uffs {command}`?  (run `uffs {command} --help`)"
-        );
-    }
+    // The command line is checked here, before a daemon is contacted or
+    // started.  The daemon parses the same vector with the same parser and
+    // would refuse it too, but only once it is up: a quoting mistake cost a
+    // cold start (minutes on a machine with many volumes) to learn about,
+    // and an older daemon still running after an update did not refuse it.
+    let args_owned = daemon_args(args);
+    check_command_line(args, &args_owned)?;
 
     // Extract daemon-spawn args (--data-dir, --mft-file, --no-cache)
     // from the raw args so we can auto-start the daemon if needed.
@@ -81,18 +70,6 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
     let ready_ms = t_ready.elapsed().as_millis();
 
     let t_search = std::time::Instant::now();
-    // Resolve relative --out paths to absolute using the CLI's cwd, since the
-    // daemon process runs in a different working directory.
-    // Phase 3.1 NUL fast path: when stdout is redirected to the null
-    // device (e.g. `uffs *.dll > NUL`), inject `--no-output` so the
-    // daemon skips row materialisation + `paths_blob` construction
-    // + IPC row transfer entirely.  Saves ~20-30 ms on medium result
-    // sets that would otherwise push 3.5 MB through the pipe just to
-    // discard the bytes client-side.
-    //
-    // The default `--format` is named here too, so the daemon renders the
-    // format the CLI prints (a table on a terminal, CSV otherwise).
-    let args_owned = daemon_args(args);
     let raw_response = match search_retry::search_cli_with_warm_retry(&mut client, &args_owned) {
         Ok(response) => response,
         Err(ClientError::Timeout) => anyhow::bail!(unfinished::timeout_message(
@@ -191,9 +168,42 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse a command line the shared parser refuses, without a daemon.
+///
+/// `typed` is what the user wrote and `sent` what the daemon would receive
+/// (see [`daemon_args`]).  A first token that is a near-miss of a management
+/// command gets a "did you mean" hint: the CLI suggests over its own command
+/// set, and flag validation stays in `uffs_client::from_cli_args`, so the
+/// daemon never learns CLI commands (design: cli-grammar.md §6).
+fn check_command_line(typed: &[String], sent: &[String]) -> Result<()> {
+    use uffs_client::protocol::cli_args::Error;
+
+    let Err(err) = uffs_client::protocol::SearchParams::from_cli_args(sent) else {
+        return Ok(());
+    };
+    if let Error::UnknownFlag { flag } = &err
+        && let Some(first) = typed.first()
+        && first.starts_with("--")
+        && dispatch::Command::from_token(first).is_none()
+        && let Some(command) = dispatch::suggest_command(flag)
+    {
+        anyhow::bail!(
+            "`{flag}` is not a known search flag.\n\
+             Did you mean the command `uffs {command}`?  (run `uffs {command} --help`)"
+        );
+    }
+    Err(anyhow::Error::new(err))
+}
+
 /// The argument vector the daemon receives: `--out` made absolute (the
-/// daemon runs in another directory), the default `--format` named, and
-/// `--no-output` added when stdout is the null device.
+/// daemon runs in another directory), the default `--format` named (so the
+/// daemon renders the format the CLI prints: a table on a terminal, CSV
+/// otherwise), and `--no-output` added when stdout is the null device.
+///
+/// The last is the NUL fast path (`uffs *.dll > NUL`): the daemon skips row
+/// materialisation, `paths_blob` construction and the row transfer.  That
+/// saves ~20-30 ms on a medium result set, which would otherwise push 3.5 MB
+/// through the pipe for the client to discard.
 fn daemon_args(args: &[String]) -> Vec<String> {
     inject_no_output_for_null_stdout(with_default_format(
         resolve_out_path(args),
@@ -434,10 +444,64 @@ fn write_row_values(
 mod tests {
     use uffs_client::protocol::SearchParams;
 
-    use super::OutputMode;
+    use super::{OutputMode, check_command_line, daemon_args};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// What the CLI says about `typed` before it contacts a daemon.
+    fn refusal(line: &[&str]) -> Option<String> {
+        let typed = args(line);
+        check_command_line(&typed, &daemon_args(&typed))
+            .err()
+            .map(|err| format!("{err:#}"))
+    }
+
+    /// A command line the daemon would search passes the local check, with
+    /// what the CLI adds to it (`--format`, an absolute `--out`) included.
+    #[test]
+    fn a_valid_command_line_passes_the_local_check() {
+        assert_eq!(refusal(&["*.txt"]), None);
+        assert_eq!(refusal(&["*.txt", "--sep", ";", "--out", "x.csv"]), None);
+        assert_eq!(refusal(&["*", "--exclude", "*$RECYCLE.BIN*"]), None);
+        assert_eq!(refusal(&["*.txt", "--quotes", "'"]), None);
+        assert_eq!(refusal(&["--drive", "C", "--", "--odd-name"]), None);
+    }
+
+    /// The values `cmd.exe` hands over with their single quotes are refused
+    /// here, so the user learns it without a daemon starting first.
+    #[test]
+    fn single_quoted_values_are_refused_without_a_daemon() {
+        let sep = refusal(&["*.txt", "--sep", "';'"]).expect("`';'` is refused");
+        assert!(
+            sep.starts_with("--sep: ';' arrived with its quote characters"),
+            "{sep}"
+        );
+        assert!(sep.contains("cmd.exe"), "{sep}");
+
+        let pattern = refusal(&["'*.csv'"]).expect("`'*.csv'` is refused");
+        assert!(
+            pattern.starts_with("pattern: '*.csv' arrived with its quote characters"),
+            "{pattern}"
+        );
+    }
+
+    /// An unknown flag is named; a first token that is nearly a command gets
+    /// the hint instead, and a flag further along does not.
+    #[test]
+    fn unknown_flags_are_named_and_command_typos_get_a_hint() {
+        let unknown = refusal(&["*.txt", "--bogus"]).expect("`--bogus` is refused");
+        assert_eq!(unknown, "Unknown flag: '--bogus'");
+
+        let typo = refusal(&["--updat"]).expect("`--updat` is refused");
+        assert!(
+            typo.contains("Did you mean the command `uffs --update`?"),
+            "{typo}"
+        );
+
+        let later = refusal(&["*.txt", "--updat"]).expect("`--updat` is refused");
+        assert_eq!(later, "Unknown flag: '--updat'");
     }
 
     /// `--benchmark` must run the output pipeline into the sink (it is
