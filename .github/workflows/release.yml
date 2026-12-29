@@ -1101,7 +1101,7 @@ jobs:
       #
       #      and prove the SBOM came from this exact workflow run.
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-cyclonedx
 
