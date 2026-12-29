@@ -47,12 +47,17 @@ mod control;
 #[path = "broker/process_handle.rs"]
 mod process_handle;
 #[cfg(windows)]
-use process_handle::{OwnedProcessHandle, query_process_image_name, verify_client_handle};
-// S5.2 Authenticode verification (WinVerifyTrust + per-image cache). The single
-// implementation now lives in `uffs_security::authenticode`, shared with the
-// self-updater (DRY) instead of a broker-local copy.
+use process_handle::{OwnedProcessHandle, query_process_image_name};
+// Who a client is: the image-name allowlist, the signature of its image and
+// the policy that signature must meet. Split out to keep this file under the
+// 800-LOC ceiling. See `broker/client_identity.rs`.
 #[cfg(windows)]
-use uffs_security::authenticode::verify_authenticode;
+#[path = "broker/client_identity.rs"]
+mod client_identity;
+#[cfg(windows)]
+use client_identity::{ClientImage, check_client_identity};
+#[cfg(windows)]
+use uffs_security::authenticode::SignatureVerdict;
 
 // `Send`-safe RAII handle wrapper (SBB-2) — lets a connected pipe instance move
 // into a per-connection worker thread (FU-5). See `broker/owned_handle.rs`.
@@ -303,7 +308,14 @@ fn serve_pipe_requests() -> anyhow::Result<()> {
 #[cfg(windows)]
 fn handle_one_connection(pipe: windows::Win32::Foundation::HANDLE, rate_limit: &RateLimit) {
     let Some(pid) = get_pipe_client_pid(pipe) else {
-        audit_log("REJECTED", 0, None, None, "could not determine client PID");
+        audit_log(
+            "REJECTED",
+            0,
+            None,
+            None,
+            None,
+            "could not determine client PID",
+        );
         tracing::warn!("Could not determine client PID — rejecting");
         return;
     };
@@ -313,57 +325,34 @@ fn handle_one_connection(pipe: windows::Win32::Foundation::HANDLE, rate_limit: &
     // the `DuplicateHandle` target — so a PID-reuse race cannot redirect the
     // grant to a different (unverified) process between verify and duplicate.
     let Some(client_process) = OwnedProcessHandle::open_client(pid) else {
-        audit_log("REJECTED", pid, None, None, "could not open client process");
+        audit_log(
+            "REJECTED",
+            pid,
+            None,
+            None,
+            None,
+            "could not open client process",
+        );
         tracing::warn!(pid, "Could not open client process — rejecting");
         return;
     };
 
-    // Read the exe path from the SAME handle we just opened (not a fresh
-    // PID→handle resolution). The identity decision uses the lossless path
-    // inside `verify_client_handle`; this `String` form is for the audit log
-    // only (display), so `to_string_lossy` is acceptable here.
-    let exe_path: Option<String> =
-        query_process_image_name(client_process.raw()).map(|os| os.to_string_lossy().into_owned());
-    if !check_client_identity(&client_process, pid, exe_path.as_deref()) {
+    // Read the image path from the SAME handle we just opened (not a fresh
+    // PID→handle resolution). The identity decision and the signature check
+    // use the lossless path; the `String` form is for the audit log only
+    // (display), so `to_string_lossy` is acceptable there.
+    let image = query_process_image_name(client_process.raw());
+    let exe_path: Option<String> = image.as_deref().map(|os| os.to_string_lossy().into_owned());
+    let client = ClientImage {
+        pid,
+        image: image.as_deref(),
+        display: exe_path.as_deref(),
+    };
+    let Some(signature) = check_client_identity(&client_process, client) else {
         return;
-    }
+    };
 
-    process_drive_request(pipe, &client_process, pid, exe_path.as_deref(), rate_limit);
-}
-
-/// Verify the client's identity (`verify_client_handle` name allowlist +
-/// Authenticode signature check).  Emits the appropriate REJECTED audit log on
-/// failure.
-///
-/// Takes the already-open `client_process` handle (WI-8.1) and verifies the
-/// image name read from **that** handle — the same handle the grant will
-/// duplicate into — rather than re-resolving the PID.
-///
-/// Returns `true` when identity is confirmed, `false` otherwise.
-#[cfg(windows)]
-fn check_client_identity(client_process: &OwnedProcessHandle, pid: u32, exe: Option<&str>) -> bool {
-    if !verify_client_handle(client_process.raw()) {
-        audit_log("REJECTED", pid, exe, None, "identity verification failed");
-        tracing::warn!(pid, "Rejected broker client — not uffsd");
-        return false;
-    }
-
-    if let Some(path) = exe
-        && !verify_authenticode(path)
-    {
-        audit_log(
-            "REJECTED",
-            pid,
-            exe,
-            None,
-            "Authenticode verification failed",
-        );
-        tracing::warn!(pid, exe = path, "Rejected: invalid Authenticode signature");
-        return false;
-    }
-
-    tracing::debug!(pid, "Broker client verified");
-    true
+    process_drive_request(pipe, &client_process, client, signature, rate_limit);
 }
 
 /// Run the rate-limited drive-handle request and emit the GRANTED /
@@ -372,16 +361,26 @@ fn check_client_identity(client_process: &OwnedProcessHandle, pid: u32, exe: Opt
 fn process_drive_request(
     pipe: windows::Win32::Foundation::HANDLE,
     client_process: &OwnedProcessHandle,
-    pid: u32,
-    exe: Option<&str>,
+    client: ClientImage<'_>,
+    signature: SignatureVerdict,
     rate_limit: &RateLimit,
 ) {
+    let ClientImage {
+        pid, display: exe, ..
+    } = client;
     match handle_pipe_request_with_rate_limit(pipe, client_process, pid, rate_limit) {
         Ok(drive) => {
-            audit_log("GRANTED", pid, exe, Some(drive), "handle issued");
+            audit_log(
+                "GRANTED",
+                pid,
+                exe,
+                Some(drive),
+                Some(signature),
+                "handle issued",
+            );
         }
         Err(err) => {
-            audit_log("FAILED", pid, exe, None, &err.to_string());
+            audit_log("FAILED", pid, exe, None, Some(signature), &err.to_string());
             tracing::debug!(error = %err, "Pipe request failed");
         }
     }
@@ -438,16 +437,29 @@ fn handle_pipe_request_with_rate_limit(
 }
 
 /// S5.3: Audit log entry to tracing (and Windows Event Log if available).
+///
+/// `signature` is the verdict on the client image's Authenticode signature,
+/// `None` (logged as `-`) when the client was turned away before its image
+/// was verified.
 #[cfg(windows)]
-fn audit_log(action: &str, pid: u32, exe: Option<&str>, drive: Option<char>, detail: &str) {
+fn audit_log(
+    action: &str,
+    pid: u32,
+    exe: Option<&str>,
+    drive: Option<char>,
+    signature: Option<SignatureVerdict>,
+    detail: &str,
+) {
     let exe_str = exe.unwrap_or("<unknown>");
     let drive_str = drive.map_or_else(|| "-".to_owned(), |drive_char| drive_char.to_string());
+    let signature_str = signature.map_or_else(|| "-".to_owned(), |verdict| verdict.to_string());
     tracing::info!(
         target: "uffs_broker::audit",
         action,
         pid,
         exe = exe_str,
         drive = %drive_str,
+        signature = %signature_str,
         detail,
         "AUDIT"
     );
