@@ -11,50 +11,110 @@ version = "0.9.4"
 when = "2026-11-02"
 trusted-publisher = "github:RustCrypto/block-ciphers"
 
+[[publisher.anstream]]
+version = "1.0.1"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle]]
+version = "1.0.15"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-parse]]
+version = "1.0.1"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-query]]
+version = "1.1.6"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-wincon]]
+version = "3.0.12"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
 [[publisher.anyhow]]
-version = "1.0.104"
-when = "2026-07-18"
+version = "1.0.105"
+when = "2026-11-23"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.async-trait]]
-version = "0.1.92"
-when = "2026-08-08"
+version = "0.1.95"
+when = "2026-12-26"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
+[[publisher.autocfg]]
+version = "1.5.2"
+when = "2026-12-14"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.bitflags]]
+version = "2.13.3"
+when = "2026-12-29"
+user-id = 3204
+user-login = "KodrAus"
+user-name = "Ashley Mannix"
+
+[[publisher.block-buffer]]
+version = "0.12.3"
+when = "2026-12-18"
+trusted-publisher = "github:RustCrypto/utils"
+
+[[publisher.borsh]]
+version = "1.9.0"
+when = "2026-12-07"
+user-id = 134703
+user-login = "nearprotocol-ci"
+
 [[publisher.borsh-derive]]
-version = "1.8.1"
-when = "2026-08-26"
+version = "1.9.0"
+when = "2026-12-07"
 user-id = 134703
 user-login = "nearprotocol-ci"
 
 [[publisher.bstr]]
-version = "1.13.1"
-when = "2026-08-10"
+version = "1.14.0"
+when = "2026-11-18"
 user-id = 189
 user-login = "BurntSushi"
 user-name = "Andrew Gallant"
 
 [[publisher.bumpalo]]
-version = "3.20.3"
-when = "2026-05-22"
+version = "3.20.4"
+when = "2026-11-13"
 user-id = 696
 user-login = "fitzgen"
 user-name = "Nick Fitzgerald"
 
 [[publisher.bytes]]
-version = "1.12.1"
-when = "2026-07-08"
+version = "1.12.2"
+when = "2026-11-17"
 user-id = 6741
 user-login = "Darksonn"
 user-name = "Alice Ryhl"
 
 [[publisher.cc]]
-version = "1.11.1"
-when = "2026-11-06"
+version = "1.16.0"
+when = "2026-12-25"
 trusted-publisher = "github:rust-lang/cc-rs"
 
 [[publisher.cfg-if]]
@@ -63,35 +123,42 @@ when = "2026-09-16"
 user-id = 55123
 user-login = "rust-lang-owner"
 
+[[publisher.chrono]]
+version = "0.4.46"
+when = "2026-12-10"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
 [[publisher.cipher]]
-version = "0.5.2"
-when = "2026-05-19"
+version = "0.5.3"
+when = "2026-12-21"
 trusted-publisher = "github:RustCrypto/traits"
 
 [[publisher.clap]]
-version = "4.6.7"
-when = "2026-09-14"
+version = "4.6.10"
+when = "2026-11-24"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.clap_builder]]
-version = "4.6.7"
-when = "2026-09-14"
+version = "4.6.10"
+when = "2026-11-24"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.clap_derive]]
-version = "4.6.7"
-when = "2026-09-14"
+version = "4.6.9"
+when = "2026-11-20"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.clap_lex]]
-version = "1.1.1"
-when = "2026-09-14"
+version = "1.1.2"
+when = "2026-11-16"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
@@ -101,14 +168,28 @@ version = "0.5.4"
 when = "2026-05-28"
 trusted-publisher = "github:RustCrypto/utils"
 
+[[publisher.colorchoice]]
+version = "1.0.6"
+when = "2026-12-02"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.console]]
+version = "0.16.8"
+when = "2026-12-07"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
 [[publisher.cpubits]]
 version = "0.1.1"
 when = "2026-04-28"
 trusted-publisher = "github:RustCrypto/utils"
 
 [[publisher.cpufeatures]]
-version = "0.3.0"
-when = "2026-02-05"
+version = "0.3.2"
+when = "2026-12-09"
 trusted-publisher = "github:RustCrypto/utils"
 
 [[publisher.crossbeam-deque]]
@@ -138,8 +219,8 @@ when = "2026-05-20"
 trusted-publisher = "github:RustCrypto/block-modes"
 
 [[publisher.ctutils]]
-version = "0.4.8"
-when = "2026-11-02"
+version = "0.4.9"
+when = "2026-12-06"
 trusted-publisher = "github:RustCrypto/utils"
 
 [[publisher.digest]]
@@ -160,8 +241,8 @@ user-login = "cuviper"
 user-name = "Josh Stone"
 
 [[publisher.find-msvc-tools]]
-version = "0.1.15"
-when = "2026-10-19"
+version = "0.1.18"
+when = "2026-12-11"
 trusted-publisher = "github:rust-lang/cc-rs"
 
 [[publisher.flate2]]
@@ -190,15 +271,22 @@ user-login = "BurntSushi"
 user-name = "Andrew Gallant"
 
 [[publisher.h2]]
-version = "0.4.20"
-when = "2026-10-06"
+version = "0.4.21"
+when = "2026-11-24"
 user-id = 359
 user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
+[[publisher.hashbrown]]
+version = "0.15.2"
+when = "2024-11-25"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
 [[publisher.http]]
-version = "1.5.0"
-when = "2026-07-29"
+version = "1.6.0"
+when = "2026-12-01"
 user-id = 359
 user-login = "seanmonstar"
 user-name = "Sean McArthur"
@@ -225,20 +313,27 @@ user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
 [[publisher.hybrid-array]]
-version = "0.4.15"
-when = "2026-09-08"
+version = "0.4.16"
+when = "2026-12-09"
 trusted-publisher = "github:RustCrypto/hybrid-array"
 
 [[publisher.hyper]]
-version = "1.12.0"
-when = "2026-10-06"
+version = "1.13.1"
+when = "2026-12-07"
 user-id = 359
 user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
+[[publisher.hyper-rustls]]
+version = "0.27.11"
+when = "2026-12-15"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
 [[publisher.hyper-util]]
-version = "0.1.21"
-when = "2026-09-24"
+version = "0.1.23"
+when = "2026-12-29"
 user-id = 359
 user-login = "seanmonstar"
 user-name = "Sean McArthur"
@@ -300,8 +395,8 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.indexmap]]
-version = "2.14.2"
-when = "2026-09-05"
+version = "2.15.0"
+when = "2026-12-12"
 user-id = 539
 user-login = "cuviper"
 user-name = "Josh Stone"
@@ -311,9 +406,24 @@ version = "0.2.6"
 when = "2026-11-07"
 trusted-publisher = "github:RustCrypto/utils"
 
+[[publisher.jiff]]
+version = "1.1.1"
+when = "2026-12-09"
+trusted-publisher = "github:BurntSushi/jiff"
+
+[[publisher.jiff-core]]
+version = "1.1.1"
+when = "2026-12-09"
+trusted-publisher = "github:BurntSushi/jiff"
+
+[[publisher.jiff-static]]
+version = "1.1.1"
+when = "2026-12-09"
+trusted-publisher = "github:BurntSushi/jiff"
+
 [[publisher.js-sys]]
-version = "0.3.107"
-when = "2026-10-30"
+version = "0.3.108"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.jsonpath_lib_polars_vendor]]
@@ -324,8 +434,8 @@ user-login = "ritchie46"
 user-name = "Ritchie Vink"
 
 [[publisher.libc]]
-version = "0.2.191"
-when = "2026-10-16"
+version = "0.2.192"
+when = "2026-12-20"
 trusted-publisher = "github:rust-lang/libc"
 
 [[publisher.litemap]]
@@ -336,8 +446,8 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.memchr]]
-version = "2.8.2"
-when = "2026-06-12"
+version = "2.8.4"
+when = "2026-12-06"
 user-id = 189
 user-login = "BurntSushi"
 user-name = "Andrew Gallant"
@@ -350,8 +460,8 @@ user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
 [[publisher.mio]]
-version = "1.2.4"
-when = "2026-10-03"
+version = "1.2.6"
+when = "2026-12-11"
 user-id = 6025
 user-login = "Thomasdezeeuw"
 user-name = "Thomas de Zeeuw"
@@ -565,22 +675,29 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.proc-macro2]]
-version = "1.0.107"
-when = "2026-07-19"
+version = "1.0.113"
+when = "2026-12-27"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.regex]]
-version = "1.13.1"
-when = "2026-07-15"
+version = "1.13.2"
+when = "2026-11-18"
 user-id = 189
 user-login = "BurntSushi"
 user-name = "Andrew Gallant"
 
 [[publisher.regex-automata]]
-version = "0.4.18"
-when = "2026-08-04"
+version = "0.4.19"
+when = "2026-11-18"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.regex-syntax]]
+version = "0.8.12"
+when = "2026-11-18"
 user-id = 189
 user-login = "BurntSushi"
 user-name = "Andrew Gallant"
@@ -593,11 +710,18 @@ user-login = "seanmonstar"
 user-name = "Sean McArthur"
 
 [[publisher.rustix]]
-version = "1.1.6"
-when = "2026-10-27"
+version = "1.1.7"
+when = "2026-12-22"
 user-id = 6825
 user-login = "sunfishcode"
 user-name = "Dan Gohman"
+
+[[publisher.rustls]]
+version = "0.23.49"
+when = "2026-12-11"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
 
 [[publisher.rustversion]]
 version = "1.0.23"
@@ -642,13 +766,20 @@ user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.sha2]]
-version = "0.11.1"
-when = "2026-10-12"
+version = "0.11.3"
+when = "2026-11-30"
 trusted-publisher = "github:RustCrypto/hashes"
 
 [[publisher.signal-hook]]
-version = "0.4.6"
-when = "2026-10-31"
+version = "0.4.7"
+when = "2026-12-27"
+user-id = 5906
+user-login = "vorner"
+user-name = "Michal 'vorner' Vaner"
+
+[[publisher.signal-hook-registry]]
+version = "1.4.9"
+when = "2026-12-05"
 user-id = 5906
 user-login = "vorner"
 user-name = "Michal 'vorner' Vaner"
@@ -661,22 +792,22 @@ user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.syn]]
-version = "3.0.10"
-when = "2026-11-09"
+version = "3.0.12"
+when = "2026-12-28"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.thiserror]]
-version = "2.0.21"
-when = "2026-09-23"
+version = "2.0.27"
+when = "2026-12-28"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.thiserror-impl]]
-version = "2.0.21"
-when = "2026-09-23"
+version = "2.0.27"
+when = "2026-12-28"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
@@ -689,8 +820,8 @@ user-login = "robertbastian"
 user-name = "Robert Bastian"
 
 [[publisher.tokio]]
-version = "1.54.1"
-when = "2026-10-21"
+version = "1.55.1"
+when = "2026-12-27"
 user-id = 6741
 user-login = "Darksonn"
 user-name = "Alice Ryhl"
@@ -703,8 +834,8 @@ user-login = "Darksonn"
 user-name = "Alice Ryhl"
 
 [[publisher.toml]]
-version = "1.2.1+spec-1.1.0"
-when = "2026-11-06"
+version = "1.2.3+spec-1.1.0"
+when = "2026-11-25"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
@@ -717,15 +848,15 @@ user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.toml_edit]]
-version = "0.25.19+spec-1.1.0"
-when = "2026-11-06"
+version = "0.25.22+spec-1.1.0"
+when = "2026-12-17"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.toml_parser]]
-version = "1.1.5+spec-1.1.0"
-when = "2026-10-09"
+version = "1.1.7+spec-1.1.0"
+when = "2026-11-25"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
@@ -766,8 +897,8 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.unicode-segmentation]]
-version = "1.13.3"
-when = "2026-06-01"
+version = "1.14.0"
+when = "2026-12-08"
 user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
@@ -806,48 +937,237 @@ user-login = "hsivonen"
 user-name = "Henri Sivonen"
 
 [[publisher.uuid]]
-version = "1.29.2"
-when = "2026-11-09"
+version = "1.30.0"
+when = "2026-12-22"
 user-id = 3204
 user-login = "KodrAus"
 user-name = "Ashley Mannix"
 
-[[publisher.wasip2]]
-version = "1.0.4+wasi-0.2.12"
-when = "2026-06-12"
-user-id = 1
-user-login = "alexcrichton"
-user-name = "Alex Crichton"
+[[publisher.uuid-rng-internal]]
+version = "1.30.0"
+when = "2026-12-22"
+user-id = 3204
+user-login = "KodrAus"
+user-name = "Ashley Mannix"
+
+[[publisher.walkdir]]
+version = "2.5.1"
+when = "2026-11-21"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
 
 [[publisher.wasm-bindgen]]
-version = "0.2.130"
-when = "2026-10-30"
+version = "0.2.131"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.wasm-bindgen-futures]]
-version = "0.4.80"
-when = "2026-10-30"
+version = "0.4.81"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.wasm-bindgen-macro]]
-version = "0.2.130"
-when = "2026-10-30"
+version = "0.2.131"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.wasm-bindgen-macro-support]]
-version = "0.2.130"
-when = "2026-10-30"
+version = "0.2.131"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.wasm-bindgen-shared]]
-version = "0.2.130"
-when = "2026-10-30"
+version = "0.2.131"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 
 [[publisher.web-sys]]
-version = "0.3.107"
-when = "2026-10-30"
+version = "0.3.108"
+when = "2026-12-24"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+
+[[publisher.windows]]
+version = "0.62.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-collections]]
+version = "0.3.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-collections]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-core]]
+version = "0.62.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-core]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-future]]
+version = "0.3.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-future]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-implement]]
+version = "0.60.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-implement]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-interface]]
+version = "0.59.3"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-interface]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-link]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-numerics]]
+version = "0.3.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-numerics]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-reference]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-result]]
+version = "0.4.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-result]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-strings]]
+version = "0.5.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-strings]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.52.0"
+when = "2023-11-15"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.61.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-threading]]
+version = "0.2.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-threading]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-time]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
 
 [[publisher.winnow]]
 version = "1.0.5"
@@ -855,11 +1175,6 @@ when = "2026-11-05"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
-
-[[publisher.wit-bindgen]]
-version = "0.57.1"
-when = "2026-04-17"
-trusted-publisher = "github:bytecodealliance/wit-bindgen"
 
 [[publisher.writeable]]
 version = "0.6.3"
@@ -876,13 +1191,13 @@ user-login = "robertbastian"
 user-name = "Robert Bastian"
 
 [[publisher.zerocopy]]
-version = "0.8.63"
-when = "2026-10-13"
+version = "0.8.66"
+when = "2026-11-25"
 trusted-publisher = "github:google/zerocopy"
 
 [[publisher.zerocopy-derive]]
-version = "0.8.63"
-when = "2026-10-13"
+version = "0.8.66"
+when = "2026-11-25"
 trusted-publisher = "github:google/zerocopy"
 
 [[publisher.zerofrom]]
@@ -893,8 +1208,8 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.zeroize]]
-version = "1.9.1"
-when = "2026-10-06"
+version = "1.9.2"
+when = "2026-11-17"
 trusted-publisher = "github:RustCrypto/utils"
 
 [[publisher.zerovec]]
@@ -918,9 +1233,37 @@ user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
+[[publisher.zstd]]
+version = "0.13.6"
+when = "2026-11-24"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
+[[publisher.zstd]]
+version = "0.14.6"
+when = "2026-12-22"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
+[[publisher.zstd-safe]]
+version = "7.4.2"
+when = "2026-11-24"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
+[[publisher.zstd-safe]]
+version = "8.5.0"
+when = "2026-12-22"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
 [[publisher.zstd-sys]]
-version = "2.1.2+zstd.1.5.7"
-when = "2026-10-16"
+version = "2.2.1+zstd.1.6.0"
+when = "2026-12-22"
 user-id = 3203
 user-login = "gyscos"
 user-name = "Alexandre Bury"
@@ -948,25 +1291,7 @@ who = "Nick Fitzgerald <fitzgen@gmail.com>"
 criteria = "safe-to-deploy"
 user-id = 696 # Nick Fitzgerald (fitzgen)
 start = "2019-03-16"
-end = "2026-08-21"
-
-[[audits.bytecode-alliance.wildcard-audits.wasip2]]
-who = "Alex Crichton <alex@alexcrichton.com>"
-criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
-start = "2025-08-10"
-end = "2026-08-21"
-notes = """
-This is a Bytecode Alliance authored crate.
-"""
-
-[[audits.bytecode-alliance.wildcard-audits.wit-bindgen]]
-who = "Alex Crichton <alex@alexcrichton.com>"
-criteria = "safe-to-deploy"
-trusted-publisher = "github:bytecodealliance/wit-bindgen"
-start = "2025-08-13"
-end = "2027-01-08"
-notes = "The Bytecode Alliance is the author of this crate"
+end = "2027-12-09"
 
 [[audits.bytecode-alliance.audits.allocator-api2]]
 who = "Chris Fallin <chris@cfallin.org>"
@@ -1010,6 +1335,12 @@ notes = "Just a dependency version bump and a bug fix for redox"
 who = "Dan Gohman <dev@sunfishcode.online>"
 criteria = "safe-to-deploy"
 delta = "0.3.9 -> 0.3.10"
+
+[[audits.bytecode-alliance.audits.errno]]
+who = "Alex Crichton <alex@alexcrichton.com>"
+criteria = "safe-to-deploy"
+delta = "0.3.14 -> 0.3.15"
+notes = "Minor updates, nothing major"
 
 [[audits.bytecode-alliance.audits.futures]]
 who = "Joel Dice <joel.dice@gmail.com>"
@@ -1225,6 +1556,12 @@ who = "Chris Fallin <chris@cfallin.org>"
 criteria = "safe-to-deploy"
 delta = "0.3.29 -> 0.3.32"
 
+[[audits.bytecode-alliance.audits.portable-atomic-util]]
+who = "Alex Crichton <alex@alexcrichton.com>"
+criteria = "safe-to-deploy"
+version = "0.2.8"
+notes = "Lots of unsafe code, as to be expected, but mostly a copy of the standard library's `arc.rs` and otherwise nothing awry here."
+
 [[audits.bytecode-alliance.audits.rand]]
 who = "Alex Crichton <alex@alexcrichton.com>"
 criteria = "safe-to-deploy"
@@ -1357,13 +1694,6 @@ I've grepped for `-i cipher`, `-i crypto`, `\bfs\b`, `\bnet\b`, and
 `\bunsafe\b`.  There were no hits (except for a comment in `README.md`
 and `lib.rs` pointing out "Zero `unsafe`").
 '''
-aggregated-from = "https://chromium.googlesource.com/chromium/src/+/main/third_party/rust/chromium_crates_io/supply-chain/audits.toml?format=TEXT"
-
-[[audits.google.audits.autocfg]]
-who = "Manish Goregaokar <manishearth@google.com>"
-criteria = "safe-to-deploy"
-version = "1.4.0"
-notes = "Contains no unsafe"
 aggregated-from = "https://chromium.googlesource.com/chromium/src/+/main/third_party/rust/chromium_crates_io/supply-chain/audits.toml?format=TEXT"
 
 [[audits.google.audits.base64]]
@@ -1989,13 +2319,6 @@ criteria = "safe-to-deploy"
 delta = "0.9.1 -> 0.10.1"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
-[[audits.mozilla.audits.borsh]]
-who = "Nika Layzell <nika@thelayzells.com>"
-criteria = "safe-to-deploy"
-version = "1.5.7"
-notes = "Uses of unsafe are limited to safe use-cases."
-aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
-
 [[audits.mozilla.audits.cfg_aliases]]
 who = "Alex Franchuk <afranchuk@mozilla.com>"
 criteria = "safe-to-deploy"
@@ -2147,6 +2470,12 @@ who = "Alex Franchuk <afranchuk@mozilla.com>"
 criteria = "safe-to-deploy"
 delta = "0.4.2 -> 0.4.3"
 aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.hashbrown]]
+who = "Erich Gubler <erichdongubler@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.15.2 -> 0.15.5"
+aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
 [[audits.mozilla.audits.hashbrown]]
 who = "Erich Gubler <erichdongubler@gmail.com>"
@@ -2602,13 +2931,6 @@ who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "0.1.1 -> 0.2.0"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.zcash.audits.autocfg]]
-who = "Jack Grigg <jack@electriccoin.co>"
-criteria = "safe-to-deploy"
-delta = "1.4.0 -> 1.5.0"
-notes = "Filesystem change is to remove the generated LLVM IR output file after probing."
-aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
 
 [[audits.zcash.audits.crunchy]]
 who = "Jack Grigg <jack@electriccoin.co>"

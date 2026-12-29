@@ -1,6 +1,12 @@
 
 # cargo-vet audits file
 
+[[audits.adler32furious]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+version = "0.1.2"
+notes = "Full review of 0.1.2. no_std Adler-32 with scalar, SSE2, SSSE3, AVX2, AVX-VNNI, AVX-512 and NEON/dotprod implementations chosen by runtime feature detection (feature std) or compile-time target features. No build script, no dependencies, no file, network, process or environment access. Every unsafe site read: SIMD loads are bounded by slice lengths or fixed arrays, one inline asm udot instruction, function pointers come only from the detected list. Unit tests ran on NEON and SSE2; AVX paths compiled, not executed."
+
 [[audits.aes-gcm]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -12,6 +18,12 @@ who = "Robert M1 <clauderobert@nios.net>"
 criteria = "safe-to-deploy"
 delta = "0.11.0 -> 0.11.1"
 notes = "Swaps subtle::ConstantTimeEq for ctutils::CtEq (RustCrypto's own constant-time utils, AEADs#879) and adds an explicit ZeroizeOnDrop marker impl documenting that member drops clear sensitive state. Constant-time tag comparison is preserved; no algorithm changes."
+
+[[audits.ahash]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.8.12 -> 0.8.17"
+notes = "Delta read in full. AES and fallback hashers redesigned; operations.rs gains SSE2, SSSE3, AES, VAES and NEON helpers selected by cfgs from build.rs; set_random_source result fixed; BuildHasher::hash_one overridden on rustc 1.71+; serde feature. build.rs reads cargo env vars and rustc version, emits cfgs only. Unsafe: value transmutes and intrinsics under statically enabled target features, one unreachable_unchecked with a single guarded caller. Unit tests and a length sweep 0..=2100 ran on fallback and AES paths; VAES path compiled only. Hash-flooding resistance not assessed."
 
 [[audits.aho-corasick]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -25,6 +37,12 @@ criteria = "safe-to-deploy"
 delta = "0.2.2 -> 0.2.4"
 notes = """Delta audit (cargo vet diff 0.2.2 -> 0.2.4). Adds `#![cfg_attr(not(feature="unsafe"), forbid(unsafe_code))]` to lib.rs, gates the example binary's `extern` calloc/free declarations and calloc-backed pool behind the "unsafe" feature, and removes an unsafe-feature test. Cargo.toml widens the alloc-no-stdlib range to ">=2.0.4, <3.0.0" and makes the "unsafe" feature forward to alloc-no-stdlib/unsafe. Net reduction in default unsafe surface; no build.rs, no new capabilities."""
 
+[[audits.allocator-api2]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.21 -> 0.2.22"
+notes = "Delta 0.2.21 -> 0.2.22, full diff read. One source line changed: Vec::append_elements in src/stable/vec/mod.rs reads the slice length through an explicit reference, (&(*other)).len(), inside the existing unsafe fn; same operation, and the only caller (append) passes a valid slice. Cargo.toml: autolib = false added and [features] moved, no dependency or feature change. No build script. A Cargo.lock is now packaged (crates.io sources only)."
+
 [[audits.android_system_properties]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -32,6 +50,12 @@ delta = "0.1.5 -> 0.1.6"
 notes = """
 Reviewed the full diff; the only source change is in src/lib.rs and it fixes two FFI defects. The property callback handed to __system_property_read_callback is now declared `unsafe extern "C" fn` rather than a plain `unsafe fn` (correcting a Rust/C ABI mismatch), and the callback return type is corrected from *const c_void to () to match the C prototype. The payload moved from *mut String to *mut Option<String>, replacing a to_str().unwrap() that could panic across an FFI boundary on non-UTF-8 property values. Remaining changes are the version bump, an SPDX-correct license field, and cargo-generated manifest stanzas. No new dependencies, no build script, no new unsafe surface.
 """
+
+[[audits.android_system_properties]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.6 -> 0.1.7"
+notes = 'Delta 0.1.6 -> 0.1.7, full diff read. src/lib.rs: property_callback (extern "C") checks value for null before CStr::from_ptr and maps empty values to None; dlclose in Drop is compiled only for Android, where libc_so can be non-null. libc dependency is now declared only for target_os = "android". Unit tests with mock libc functions added under cfg(test). dlopen/dlsym/transmute code not changed. No build script. Remaining changes are README/CONTRIBUTING text.'
 
 [[audits.anyhow]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -44,6 +68,18 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.5.1 -> 0.5.3"
 notes = "Delta audit (cargo vet diff 0.5.1 -> 0.5.3). Source change is an overflow fix: write_symbols now takes the member index as usize instead of u16 (converting to u16 only on the COFF sym_map path), plus `is_multiple_of` / `values_mut` cleanups. Manifest bumps the object dependency 0.37 -> 0.39 and sets rust-version 1.88; test files updated for LLVM 21 import-library naming and a new (ignored) many-objects regression test. No unsafe code, no build.rs, no fs/net/process/env capability changes; Cargo.lock churn is dev-only."
+
+[[audits.ar_archive_writer]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.5.3 -> 0.5.5"
+notes = "Delta removes non-compiled files from the package (reference/ LLVM C++ sources, .github, .gitignore, rust-toolchain.toml) through a new include list. Code changes read in full: symbol map writer returns errors in place of panics past 4 GiB, COFF archives past the threshold are rewritten as GNU64 or rejected for ARM64X, MD5-mangled Arm64EC names, test-only feature testing with a thread-local threshold. No unsafe, no build script, no new dependencies. Deleted C++ files confirmed as whole-file deletions, not read line by line."
+
+[[audits.arrayvec]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.7.8 -> 0.7.9"
+notes = "Delta 0.7.8 -> 0.7.9 (commit f1a57539). Drop skips clear for types without drop glue; IntoIter::as_slice/as_mut_slice build slices from a raw pointer over the remaining elements; extend_from_iter rewritten with an index counter; Clone clones element by element and raw-copies trailing slots for small types without drop glue; the retain guard derives one pointer. Each changed unsafe site in src/arrayvec.rs read with its bounds invariant. No build script, no dependencies."
 
 [[audits.assert_cmd]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -118,6 +154,12 @@ who = "Robert M1 <clauderobert@nios.net>"
 criteria = "safe-to-deploy"
 delta = "1.8.6 -> 1.8.7"
 notes = "Drops the arrayref macro dependency in favour of std try_into()/TryFrom conversions (bounds-checked; arrayref leaves the dependency tree entirely) plus u64::max_value -> u64::MAX modernisation across the SIMD backends. No algorithm changes."
+
+[[audits.blake3]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.8.7 -> 1.8.9"
+notes = "Delta 1.8.7 -> 1.8.9 (commit 3d2992d4). build.rs is byte-identical. Assembly: AVX2 and AVX-512 hash_many tails load 16 bytes instead of 32/64 before the lane inserts, which removes a read past the 64-byte block; unix AVX-512 xof_many returns for zero blocks. C: version strings only. Rust: hex encode/decode without table lookups or early exit, 64-byte aligned block buffers, hash_many length asserts. constant_time_eq 0.4.2 -> 0.6.2; libc and windows-sys are dev-only. All hunks read; no added unsafe outside tests."
 
 [[audits.block-buffer]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -255,6 +297,12 @@ criteria = "safe-to-deploy"
 delta = "0.10.2 -> 0.10.3"
 notes = "Reviewed the delta: the arc decoder accumulates base-128 digits with checked_mul/checked_add and returns ArcTooBig on overflow, replacing a byte-count heuristic that let a five-byte arc above u32::MAX truncate silently (regression test added); new RFC 6211 OID constants and database entries; doc links. No unsafe, no build script, no I/O or dependency change."
 
+[[audits.constant_time_eq]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.2 -> 0.6.2"
+notes = "Delta 0.4.2 -> 0.6.2 (commit 7ef12b71). Added build.rs reads CARGO_CFG_TARGET_ARCH and the rustc version (build-dependency rustversion) and prints cfg lines; no file, network or process access. The doc-hidden classic module is removed; generic, SSE2 and NEON comparison code is unchanged apart from cfg selection and a 64-bit word on AArch64 ILP32. All five src files read in full; chunk and tail handling checked for every length; branches depend on length only. Machine code was not inspected."
+
 [[audits.cpufeatures]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -284,6 +332,12 @@ who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.5.3 -> 1.5.5"
 notes = "Reviewed the delta: deny(unsafe_code) crate-wide with allows only on the SIMD modules; new aarch64 PMULL folding kernel gated on runtime aes detection and input >= 64 bytes, every vector load slices a[..16] first so a miscount panics rather than reads out of bounds; pclmulqdq loads slice a[..N] first; env read only under cfg(test); no build script change. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
+
+[[audits.crc32fast]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.5.5 -> 1.5.6"
+notes = "Delta 1.5.5 -> 1.5.6, full diff read. pclmulqdq.rs: final partial block is read by one bounds-checked 16-byte load at the end of the input and blended; 128->32 reduction replaced by a Barrett step with floor(x^95/G) and G; CPU kernel choice cached in an AtomicU8. Emulated the SSE path bit-exactly and compared with zlib CRC-32 for 2468 inputs, no mismatch; both constants re-derived. aarch64.rs: PMULL kernel compiled only with target_feature neon. build.rs unchanged (runs rustc --version). No new dependency."
 
 [[audits.crossbeam-channel]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -467,6 +521,12 @@ criteria = "safe-to-deploy"
 delta = "1.1.10 -> 1.1.11"
 notes = "Reviewed the delta: zlib-rs backend gains decompress_uninit/compress_uninit forwarding to zlib-rs safe APIs with the written count from total_out as before; reset fixes for C, miniz and zlib-rs backends; zio Writer finished flag, UnexpectedEof on truncation, buf_pos cursor with a no-progress guard; unsafe site count per file unchanged; no build script. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
 
+[[audits.flate2]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.1.11 -> 1.2.0"
+notes = "Delta read in full. Adds optional backend sirocco (feature sirocco, optional dependency sirocco 0.4.3) with src/ffi/sirocco.rs, a read-drain path used only by that backend, and new_with_compress, new_with_decompress, into_parts constructors. Default features unchanged. One new unsafe block (MaybeUninit slice cast after zero-fill) in the sirocco backend. No build script. Bench and tests read. In this workspace features resolve to the zlib-rs backend; sirocco is not activated."
+
 [[audits.form_urlencoded]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -480,6 +540,12 @@ delta = "0.13.1 -> 1.1.0"
 notes = """
 Reviewed the full diff across the 0.13.1 -> 1.0.0 -> 1.0.1 -> 1.1.0 range. The bulk of the churn is a rustfmt re-indent plus the API rename to match stabilised std (lock_exclusive/try_lock_exclusive -> lock/try_lock, Result<bool> -> Result<(), TryLockError>, per-backend FileExt traits consolidated into sealed crate-root traits). The syscall layer is materially unchanged: the same five unsafe blocks over rustix flock/fallocate and LockFileEx/UnlockFile/SetFileInformationByHandle remain, with no new unsafe, no new I/O surface, no build script, and no proc macros. Behavioural fixes are the Unix allocate short-circuit moving from logical EOF to blocks()*512 (no longer no-oping on sparse files), Windows statvfs routing GetDiskFreeSpaceExW outputs to distinct fields, and saturating_mul on the Unix statvfs products. Dependency deltas are windows-sys 0.59 -> 0.61 and removal of a libc dev-dependency.
 """
+
+[[audits.fs4]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.1.0 -> 1.1.1"
+notes = "Delta 1.1.0 -> 1.1.1, full diff read. allocate() extends the file to len when existing allocation covers len but EOF is lower: Unix paths call set_len after the blocks check; Windows paths take AllocationSize and EndOfFile from one GetFileInformationByHandleEx(FileStandardInfo) call, then SetFileInformationByHandle(FileAllocationInfo) and set_len as needed. The two FFI calls and their buffer sizes are unchanged. windows-sys requirement 0.61 -> 0.101. Tests and docs updated. No build script."
 
 [[audits.futures]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -589,11 +655,29 @@ criteria = "safe-to-deploy"
 delta = "0.3.33 -> 0.3.34"
 notes = "Reviewed the full diff; manifest changes are strictly sibling-dependency version bumps (including the pinned futures-macro =0.3.34). Code changes: #[inline(always)] added to two existing waker-vtable clone functions (compat03as01.rs, futures_unordered/task.rs) and three doctest guards skipping the futures-0.1 compat examples under Miri. No new unsafe blocks, no dependency additions, no behavioral concerns."
 
+[[audits.getrandom]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.3 -> 0.4.4"
+notes = "Delta 0.4.3 -> 0.4.4 (commit c825e843). macOS uses CCRandomGenerateBytes through backends/apple.rs; Redox, NuttX and QNX backend routing changed; backend error constants moved into error.rs with distinct internal codes; esp_fill_random FFI signature corrected; wasi_p1 error-code range narrowed. build.rs is byte-identical. Windows ProcessPrng backend unchanged. libc minimum raised to 0.2.176, r-efi 6 -> 7 (UEFI only). All src changes read."
+
+[[audits.globset]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.21 -> 0.4.22"
+notes = "Delta 0.4.21 -> 0.4.22 (commit 669cb4c7). src/glob.rs and src/lib.rs read in full. Character classes exclude `/` when literal_separator is set; alternate nesting is limited to 100 with an added error variant; POSIX bracket classes are parsed from static ASCII tables; GlobSet keeps its patterns for Debug; RequiredExtensionStrategy::matches_all requires exactly one extension. No unsafe, no build script, no dependency changes. Range splitting around `/` checked."
+
 [[audits.hashbrown]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.17.0 -> 0.17.1"
 notes = "Reviewed 0.17.0 -> 0.17.1 source diff (6 files, +106/-28). (1) CHANGELOG / Cargo.toml{,.orig} / README — version bump (drops redundant 'authors' field) + markdown line-wrap reformat. (2) src/control/group/lsx.rs — 3-line LoongArch SX SIMD micro-opt inside an existing unsafe block: lsx_vslt_b(self.0, zero) -> lsx_vslti_b::<0>(self.0) and lsx_vor_v(special, lsx_vreplgr2vr_b(imm)) -> lsx_vori_b::<imm>(special). Replaces materialized-zero compare with the immediate-compare intrinsic. No new unsafe blocks, no new intrinsics outside the 0.17.0 set, no behavior change to SwissTable special-tag construction. LoongArch is not a shipping target for UFFS (x86_64 + aarch64 only). (3) src/rustc_entry.rs — additive: new HashMap::rustc_try_insert (PR #722) returning Result<&mut V, RustcOccupiedError> for collision-aware insertion, plus the RustcOccupiedError struct. Built on the existing self.table.find / self.table.insert_entry primitives; no new unsafe, no FFI / FS / network / process surfaces. The 'rustc_*' prefix marks it for upstream rustc consumption (hashbrown backs std::collections::HashMap). MIT OR Apache-2.0 (unchanged)."
+
+[[audits.hashbrown]]
+who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.17.1 -> 0.17.2"
+notes = "Read the full source diff. Mechanical modernisation: size_of/align_of from the prelude, strict-provenance functions in place of a transmute helper, a cfg_select macro in place of cfg_if, wrapping arithmetic in the probe sequence. into_allocation drops the allocator of a table that never allocated instead of leaking it (ManuallyDrop plus one ptr::read, ownership moved out exactly once). HashSet's OccupiedEntry gains a safe into_ref. No new dependency. Mirrored from the md2html repo supply-chain audit performed by the same auditor/owner."
 
 [[audits.hermit-abi]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -627,6 +711,12 @@ Everything else is metadata and doc hygiene: the version string in Cargo.toml/Ca
 
 No new dependencies, no new executable unsafe, no process/network/filesystem access added, no build script. License unchanged (MIT OR Apache-2.0). Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."""
 aggregated-from = "http://127.0.0.1:8731/uffs-products.toml"
+
+[[audits.httpdate]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.3 -> 1.0.4"
+notes = "Delta 1.0.3 -> 1.0.4, full diff read. src/date.rs: parse_rfc850_date now also requires a space between date and time (s[9] == b' '); the length check s.len() != 22 precedes the index, so no out-of-bounds index. Crate keeps #![forbid(unsafe_code)]. One unit test added, one benchmark adjusted. Cargo.toml regenerated by a newer cargo; no dependency change. No build script. A Cargo.lock is now packaged (crates.io sources only)."
 
 [[audits.humantime]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -712,6 +802,12 @@ criteria = "safe-to-deploy"
 delta = "2.12.1 -> 2.12.2"
 notes = "Delta reviewed for the 2026-09-07 dependency refresh (local diff of the registry sources, 5 files). Ipv4Net::aggregate and Ipv6Net::aggregate rewritten over inclusive (network, broadcast) intervals merged with saturating_add so the u32::MAX / u128::MAX top address is no longer dropped (issue #71); the private interval helpers go away; tests consolidated. Pure safe-Rust logic; no unsafe, no build.rs, no dependency change, no public API change. Mirrored from the docenta repo supply-chain audit performed by the same auditor/owner."
 
+[[audits.ipnet]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "2.12.2 -> 2.12.3"
+notes = "Delta 2.12.2 -> 2.12.3 (commit 2993c8b0). Adds an `alloc` feature and gates `aggregate` on it; the parser no longer boxes closures; IPv4 octets with leading zeros and over-long compressed IPv6 forms are rejected; serde uses heapless buffers under `heapless` or `ser_as_str`; the schemars IPv6 pattern requires a colon. All src changes and the three added test files read. No unsafe, no build script, no added runtime dependencies. Parser index arithmetic and heapless capacities (18 and 43 bytes) checked."
+
 [[audits.itoa]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -729,6 +825,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.1.34 -> 0.1.35"
 notes = "Zero changes under src/ — the jobserver FFI/syscall implementation (pipe/fifo fds on Unix, named semaphore on Windows) is byte-identical between versions. The release only raises rust-version 1.63 -> 1.85, bumps dev-dependencies (nix 0.28 -> 0.31.3, Windows-only getrandom dep to 0.4), reworks CI to use distro GNU Make instead of a vendored compile-make action, and extends tests/client.rs to run each test under both --jobserver-style=fifo and =pipe (test-harness process spawning only). No new unsafe, no build.rs, no new runtime dependencies."
+
+[[audits.jobserver]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.35 -> 0.1.36"
+notes = "Delta 0.1.35 -> 0.1.36 (commit 3a2a60ae). unix Client::configure installs the pre_exec hook only for pipes the client created itself, and the hook holds an Arc of the client so the descriptors stay open until exec; the hook body is two fcntl calls. wasm helper shutdown reworked. src and tests read; CI files skimmed. No build script, no dependency changes. Windows implementation unchanged."
 
 [[audits.lazy_static]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -835,6 +937,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.0.0 -> 1.0.1"
 notes = "Delta reviewed: no unsafe added, no ambient capabilities. Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."
+
+[[audits.litrs]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.1 -> 1.1.0"
+notes = "Delta 1.0.1 -> 1.1.0, full diff read. Adds FloatLit::value::<f32|f64>() via sealed trait FromFloatLiteral: strips underscores, calls from_str, returns None for non-finite; the parser guarantees a string from_str accepts (checked parse_impl). Display for IntegerLit/FloatLit uses Formatter::pad. TryFrom<TokenTree> reports true/false idents as BoolLit. Error offset fix for 'e' suffix on prefixed integers. Hidden FromIntegerLiteral::ty removed. No unsafe, no I/O, no new dependency, no build script."
 
 [[audits.log]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -956,6 +1064,12 @@ Audit rationale (Apr 2026, v0.5.71):
   (analogous to stdlib env!()). Bounded to compile time, returns a compile
   error on missing var rather than silently succeeding.
 - License: MIT OR Apache-2.0 (inherited from paste)."""
+
+[[audits.pastey]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.3 -> 0.2.4"
+notes = "Delta 0.2.3 -> 0.2.4 (commit 0fb7965e). Proc-macro crate. std imports replaced with core; test helpers and a hidden paste_test macro moved behind an added non-default feature internal-coverage-helpers; length guard added to unicode-escape conversion; closing-angle check simplified, equivalence checked against segment::parse. All src changes read. No unsafe, no dependencies, no filesystem, network or process access; the existing env! segment lookup is unchanged."
 
 [[audits.pin-project-lite]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
@@ -1251,6 +1365,12 @@ criteria = "safe-to-deploy"
 delta = "0.5.15 -> 0.5.16"
 notes = "Delta reviewed. One ambient addition: reads libc::MSG_TRUNC to detect a truncated datagram — a flag constant, not a new capability. No unsafe added. Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."
 
+[[audits.r-efi]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "6.0.0 -> 7.2.0"
+notes = "Delta adds UEFI definitions: Status::description and Display, gpt module, industry smbios and usb, protocols component_name, component_name2, driver_supported_efi_version, partition_info, smbios, usb_io, and system table constants. MEMORY_ATTRIBUTES_TABLE_VERSION changes 1 to 2 and field reserved is renamed flags. All source changes read. No unsafe blocks; only repr(C) data and unsafe extern fn pointer types. No build script, no dependencies, no feature changes."
+
 [[audits.rand]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -1264,6 +1384,24 @@ delta = "0.10.2 -> 0.10.3"
 notes = """
 Read the fix hunks (349 changed lines, 15 files, all under src/distr plus lib.rs; changelog 2026-09-20). weighted_index.rs replaces two `.unwrap()` calls on Sampler::new with `.map_err(|_| Error::Overflow)?`, so an infinite float weight sum returns an error instead of panicking (#1808), replaces direct indexing with `.get()`, and adds ExactSizeIterator for the weights iterator (#1838). uniform_float.rs moves the range-finiteness check ahead of the scale computation and inverts a mask (`gt_mask`/`any` -> `le_mask`/`all`, with `decrease_masked(!mask)`) so `0.0..=f64::MAX` no longer reports a spurious NonFinite (#1821); `f64::MIN..=f64::MAX` still correctly errors. Scanned every added line for unsafe, #[link], include!, env!, Command::, transmute, asm! and std::{fs,net,process,env}: none present. No build.rs, no dependency changes.
 """
+
+[[audits.rand]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.10.3 -> 0.10.5"
+notes = "Delta 0.10.3 -> 0.10.5, full diff read. UniformDuration gets a manual Deserialize (serde feature) rejecting states that overflow Duration::new or stall sample. WeightedIndex::update_weights returns Error::Overflow via checked_add_assign and requires Weight. index::sample_weighted clamps amount to length instead of asserting. sample_rejection's HashSet uses a multiplicative hasher for its u32/u64 keys; set is membership-only. StdRng/ThreadRng changes are docs and an import rename. No unsafe changed, no dependency change, no build script."
+
+[[audits.rand_chacha]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.10.0 -> 0.10.1"
+notes = "Delta 0.10.0 -> 0.10.1, full diff read. src/chacha.rs: get_word_pos now returns the position modulo 2^68; before, block_counter*16 + word_offset could reach 2^68 or more after reading past the end of the stream. Checked against set_word_pos and the block counter width (u64 blocks of 16 words). One unit test added. Cargo.toml: repository URL now rust-random/rngs, resolver key removed; dependencies and features unchanged. No unsafe code in the changed file, no build script."
+
+[[audits.rand_pcg]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.10.2 -> 0.10.3"
+notes = "Delta 0.10.2 -> 0.10.3, full diff read. Doc comments only: a warning about advancing by a power of two is added to the four advance methods in src/pcg128.rs, src/pcg128cm.rs and src/pcg64.rs. No executable line changed. CHANGELOG entry added; Cargo.toml.orig drops the explicit readme key. Dependencies and features unchanged, no build script."
 
 [[audits.rand_xorshift]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -1347,7 +1485,7 @@ notes = "Delta reviewed for the dependency refresh (cargo vet diff): ordinary ve
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "2.2.0 -> 3.1.0"
-notes = "Delta audit (cargo vet diff 2.2.0 -> 3.1.0), ~34k-line major-version diff; all changed src/ files were enumerated and reviewed (transport/auth.rs, service/client.rs and new service/client/cache.rs, transport/streamable_http_client.rs, task_manager.rs, streamable_http_server/tower.rs and session files, service.rs, service/server.rs, client_side_sse.rs, reqwest/unix-socket/child-process/async_rw transports, error.rs, lib.rs, handlers, and the new model/mrtr.rs, model/request_state.rs, transport/common/mcp_headers.rs read in full); model-type files (model.rs, meta.rs, serde_impl.rs, task.rs, capabilities.rs, etc.) were reviewed at item level and are serde/schema type changes only. No unsafe anywhere in the diff, no build.rs, no new URLs or domains outside example.com/localhost test fixtures and spec doc links, and no new filesystem/process/env access; child_process.rs only deletes a deprecated API. New optional deps hmac 0.13 and sha2 0.11 back the new request-state feature, an HMAC-SHA256 integrity codec for SEP-2322 requestState with constant-time verification and a redacted-key Debug impl; base64 bumps to 0.23 and jsonwebtoken to 11. Nature of release: MCP 2026-07-28 protocol work — server/discover lifecycle, SEP-2549 client response cache, SEP-2663 task manager, SEP-2322 MRTR, SEP-2243 standard headers, SEP-2260 request-association enforcement, subscription streams. Security posture improves: OAuth discovery gains RFC 8414 issuer validation, stricter RFC 8707 resource matching, refresh-rejection classification, issuer-change credential invalidation, and removal of the unauthenticated POST probe; DoS hardening adds a 16 MiB SSE event cap and a 4 MiB server request-body cap. Capability surface (HTTP client/server to caller-configured endpoints, stdio child-process transport, Unix sockets) is unchanged in kind and honestly consistent with an MCP protocol SDK; no malicious or obfuscated code observed."
+notes = "Delta audit (cargo vet diff 2.2.0 -> 3.1.0), ~34k-line major-version diff; all changed src/ files were enumerated and reviewed (transport/auth.rs, service/client.rs and new service/client/cache.rs, transport/streamable_http_client.rs, task_manager.rs, streamable_http_server/tower.rs and session files, service.rs, service/server.rs, client_side_sse.rs, reqwest/unix-socket/child-process/async_rw transports, error.rs, lib.rs, handlers, and the new model/mrtr.rs, model/request_state.rs, transport/common/mcp_headers.rs read in full); model-type files (model.rs, meta.rs, serde_impl.rs, task.rs, capabilities.rs, etc.) were reviewed at item level and are serde/schema type changes only. No unsafe anywhere in the diff, build.rs unchanged, no new URLs or domains outside example.com/localhost test fixtures and spec doc links, and no new filesystem/process/env access; child_process.rs only deletes a deprecated API. New optional deps hmac 0.13 and sha2 0.11 back the new request-state feature, an HMAC-SHA256 integrity codec for SEP-2322 requestState with constant-time verification and a redacted-key Debug impl; base64 bumps to 0.23 and jsonwebtoken to 11. Nature of release: MCP 2026-07-28 protocol work — server/discover lifecycle, SEP-2549 client response cache, SEP-2663 task manager, SEP-2322 MRTR, SEP-2243 standard headers, SEP-2260 request-association enforcement, subscription streams. Security posture improves: OAuth discovery gains RFC 8414 issuer validation, stricter RFC 8707 resource matching, refresh-rejection classification, issuer-change credential invalidation, and removal of the unauthenticated POST probe; DoS hardening adds a 16 MiB SSE event cap and a 4 MiB server request-body cap. Capability surface (HTTP client/server to caller-configured endpoints, stdio child-process transport, Unix sockets) is unchanged in kind and honestly consistent with an MCP protocol SDK; no malicious or obfuscated code observed."
 
 [[audits.rmcp]]
 who = "Robert Nio"
@@ -1384,7 +1522,7 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.1.4 -> 3.4.0"
 notes = """
-Reviewed the diff (6731 changed lines across 63 files) for supply-chain risk rather than line-by-line feature review. No `unsafe` is introduced anywhere, there is no build.rs, and the only additions touching `std::fs` / `std::process` / `std::env` are five lines inside tests/test_unix_socket_transport.rs that build a per-PID temp directory for a socket fixture and clean it up — test-only, never compiled into a dependent binary. New functionality is behind opt-in features UFFS does not enable (`auth-enterprise-managed`, the OAuth/JWT auth stack, and the streamable-HTTP client tests); UFFS builds rmcp with `server`, `transport-io` and `macros` only. The consumer-visible change we did take is the deprecation of the `ServerInfo` alias in favour of `ServerConfig` (both alias `InitializeResult`), which UFFS migrated to in the same commit rather than suppressing the warning.
+Reviewed the diff (6731 changed lines across 63 files) for supply-chain risk rather than line-by-line feature review. No `unsafe` is introduced anywhere, build.rs is unchanged, and the only additions touching `std::fs` / `std::process` / `std::env` are five lines inside tests/test_unix_socket_transport.rs that build a per-PID temp directory for a socket fixture and clean it up — test-only, never compiled into a dependent binary. New functionality is behind opt-in features UFFS does not enable (`auth-enterprise-managed`, the OAuth/JWT auth stack, and the streamable-HTTP client tests); UFFS builds rmcp with `server`, `transport-io` and `macros` only. The consumer-visible change we did take is the deprecation of the `ServerInfo` alias in favour of `ServerConfig` (both alias `InitializeResult`), which UFFS migrated to in the same commit rather than suppressing the warning.
 """
 
 [[audits.rmcp]]
@@ -1398,26 +1536,32 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.4.0 -> 3.5.0"
 notes = """
-Reviewed the diff (1611 changed lines, 31 files) covering 3.4.1 and 3.5.0, and read every security-relevant and every large hunk. transport/common/mcp_headers.rs: `header_str` now returns Result and rejects a request carrying the same Mcp-* header twice (`get_all` with a second value -> Err), closing a header-smuggling shape, with tests for duplicate method, name and param headers (#1274). transport/streamable_http_server/tower.rs: the 270-line change is almost entirely a new `standard_header_init_tests` module, plus a check that an Mcp-Method header contradicting an initialize message is rejected. model/serde_impl.rs: float fields decode through serde_json::Number with an explicit "number out of range" error rather than a lossy cast (#1300). model.rs / elicitation_schema.rs carry the null-structuredContent and empty-cacheScope tolerance fixes (#1295, #1281). Scanned every added line for #[link], include!, env!, option_env!, Command::, transmute, asm!, TcpStream and std::{fs,net,process,env}: none. The six `reqwest` mentions are in streamable_http_client.rs, a client transport UFFS does not enable (we build with server, transport-io and macros only). The only dependency movement is dev-only rstest 0.26.1 -> 0.27.0. No unsafe, no build.rs, no API removals.
+Reviewed the diff (1611 changed lines, 31 files) covering 3.4.1 and 3.5.0, and read every security-relevant and every large hunk. transport/common/mcp_headers.rs: `header_str` now returns Result and rejects a request carrying the same Mcp-* header twice (`get_all` with a second value -> Err), closing a header-smuggling shape, with tests for duplicate method, name and param headers (#1274). transport/streamable_http_server/tower.rs: the 270-line change is almost entirely a new `standard_header_init_tests` module, plus a check that an Mcp-Method header contradicting an initialize message is rejected. model/serde_impl.rs: float fields decode through serde_json::Number with an explicit "number out of range" error rather than a lossy cast (#1300). model.rs / elicitation_schema.rs carry the null-structuredContent and empty-cacheScope tolerance fixes (#1295, #1281). Scanned every added line for #[link], include!, env!, option_env!, Command::, transmute, asm!, TcpStream and std::{fs,net,process,env}: none. The six `reqwest` mentions are in streamable_http_client.rs, a client transport UFFS does not enable (we build with server, transport-io and macros only). The only dependency movement is dev-only rstest 0.26.1 -> 0.27.0. No unsafe, build.rs unchanged, no API removals.
 """
 
 [[audits.rmcp]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.5.0 -> 3.5.1"
-notes = "Read every src change (handler/server.rs, model.rs, service/server.rs, transport/auth.rs, streamable_http_server/tower.rs): protocol 2026-07-28 peers get missing SEP-2549 cache hints filled with the most conservative values (ttlMs 0, cacheScope private); the server answers discover requests and selects the lifecycle before initialize instead of rejecting non-initialize first requests; an OAuth CredentialStore gains an optional on_refresh_token_rejected callback invoked on invalid_grant (default no-op, errors only logged, refresh guard held); INVALID_PARAMS maps to HTTP 400 only for malformed request metadata. No unsafe, no build.rs, no fs/process/env in the delta; network use stays within the existing HTTP transport."
+notes = "Read every src change (handler/server.rs, model.rs, service/server.rs, transport/auth.rs, streamable_http_server/tower.rs): protocol 2026-07-28 peers get missing SEP-2549 cache hints filled with the most conservative values (ttlMs 0, cacheScope private); the server answers discover requests and selects the lifecycle before initialize instead of rejecting non-initialize first requests; an OAuth CredentialStore gains an optional on_refresh_token_rejected callback invoked on invalid_grant (default no-op, errors only logged, refresh guard held); INVALID_PARAMS maps to HTTP 400 only for malformed request metadata. No unsafe, build.rs unchanged, no fs/process/env in the delta; network use stays within the existing HTTP transport."
 
 [[audits.rmcp]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.5.1 -> 3.8.0"
-notes = "Three minor releases (3.6.0 to 3.8.0). Non-test unsafe: none (the only new unsafe is an fcntl(F_GETFL) in a Linux test). New stdio_pipes transport reopens Linux FIFO stdin/stdout through /proc/self/fd with O_NONBLOCK so the original descriptors keep their flags; falls back to blocking stdio otherwise. AsyncRwTransport bounds incoming lines (16 MiB default). Model deserialization rejects JSON-RPC messages carrying both result and error and reads integral float ids. Client cancels abandoned requests via a drop guard and answers pings during initialize. OAuth (auth feature, not enabled in this workspace): SSRF hardening via a DNS resolver that blocks link-local, metadata and reserved addresses and allows private or loopback only when the base URL names one; reads the standard proxy env vars only to exempt configured proxies; bounded redirects. Streamable-HTTP fixes (feature not enabled here). New Linux-only libc dependency. No build.rs, no process spawning, no new outbound endpoints."
+notes = "Three minor releases (3.6.0 to 3.8.0). Non-test unsafe: none (the only new unsafe is an fcntl(F_GETFL) in a Linux test). New stdio_pipes transport reopens Linux FIFO stdin/stdout through /proc/self/fd with O_NONBLOCK so the original descriptors keep their flags; falls back to blocking stdio otherwise. AsyncRwTransport bounds incoming lines (16 MiB default). Model deserialization rejects JSON-RPC messages carrying both result and error and reads integral float ids. Client cancels abandoned requests via a drop guard and answers pings during initialize. OAuth (auth feature, not enabled in this workspace): SSRF hardening via a DNS resolver that blocks link-local, metadata and reserved addresses and allows private or loopback only when the base URL names one; reads the standard proxy env vars only to exempt configured proxies; bounded redirects. Streamable-HTTP fixes (feature not enabled here). New Linux-only libc dependency. build.rs unchanged, no process spawning, no new outbound endpoints."
 
 [[audits.rmcp]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.8.0 -> 3.9.0"
-notes = "Reviewed the delta: SEP-2640 skill data model (types, SHA-256 digest checks, manifest URI validation, no I/O), HTTP client response bodies bounded (16 MiB JSON, 64 KiB errors), stricter Accept and Mcp-Param parsing, cancellation-safe stdio protocol-error reply, structured OAuth discovery errors, graceful_shutdown sends SIGTERM through process-wrap's safe signal API (libc only for the constant) before killing a child. No build script, no new unsafe; Command/fs only in cfg(test) and tests/. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
+notes = "Reviewed the delta: SEP-2640 skill data model (types, SHA-256 digest checks, manifest URI validation, no I/O), HTTP client response bodies bounded (16 MiB JSON, 64 KiB errors), stricter Accept and Mcp-Param parsing, cancellation-safe stdio protocol-error reply, structured OAuth discovery errors, graceful_shutdown sends SIGTERM through process-wrap's safe signal API (libc only for the constant) before killing a child. build.rs unchanged, no new unsafe; Command/fs only in cfg(test) and tests/. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
+
+[[audits.rmcp]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "3.9.0 -> 3.17.1"
+notes = "Reviewed `cargo vet diff rmcp 3.9.0 3.17.1`. Read in full every changed non-test line under src/ (49 files) plus Cargo.toml; in-file test modules, tests/ and CHANGELOG were skimmed. build.rs is byte-identical (it sets git core.hooksPath only when built inside its own workspace checkout; a no-op from the registry). One new unsafe outside tests: libc::kill(-pgid, 0) existence probe in transport/child_process.rs (feature not enabled here). New unconditional deps: jiff, percent-encoding, unicode-general-category, unicode-normalization. New optional fs read via cap-std (skills-fs) and process-group handling (transport-child-process); neither takes peer-controlled paths or commands, neither is enabled here. No new network endpoints. Server defaults for Host/Origin validation and body limits are unchanged. Behaviour changes seen by this project: completed HTTP responses are kept 60 s per session for Last-Event-ID replay; an explicit JSON null for tools/call arguments is rejected (-32602)."
 
 [[audits.rmcp-macros]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
@@ -1525,17 +1669,35 @@ criteria = "safe-to-deploy"
 delta = "3.8.0 -> 3.9.0"
 notes = "Reviewed the delta: CHANGELOG and version metadata only; no code change. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
 
+[[audits.rmcp-macros]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "3.9.0 -> 3.17.1"
+notes = "Delta 3.9.0 -> 3.17.1 (commit 07b4ea91). Proc-macro crate. Router generation moved into shared helpers that forward cfg attributes; default tool and prompt names use unraw identifiers; prompt_handler keeps hand-written get_prompt/list_prompts and re-emits itself after a sibling tool_handler; generated list handlers call rmcp reject_cursor. All src changes read. No unsafe, no build script, no dependency changes, no filesystem, network, process or environment access in macro code; env! appears only in emitted code."
+
 [[audits.roxmltree]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.20.0"
 notes = "First-hand review (2026-08-12): read-only XML tree parser. 6 kloc, no unsafe in shipped src, no build script, no IO - parses a caller-supplied string. Well-established (RazrFalcon). Same review as recorded in skyllc-ai/docenta; here a dev-dependency of uffs-update, parsing the repository's own manifests."
 
+[[audits.roxmltree]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-run"
+delta = "0.20.0 -> 0.21.3"
+notes = "Delta read in full. Adds memchr dependency, optional entity_resolver callback, iterative element parsing (no recursion per nesting level), text merge buffer, per-element attribute cap, namespace and character-reference fixes, attribute lookup by local name. forbid(unsafe_code); no build script; no file, network, process or environment access in src. Test suite ran (347 tests pass). With entity_resolver set, external entity text needing reference or newline processing is read from main document offsets or panics; default options are not affected."
+
 [[audits.rustc-hash]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "2.1.2 -> 2.1.3"
 notes = "Delta audit (cargo vet diff 2.1.2 -> 2.1.3). Files: CHANGELOG/Cargo.toml(.orig) (version + optional `rand` dep 0.8 -> 0.9), src/lib.rs, src/random_state.rs. Zero unsafe added or removed. src/lib.rs replaces the hand-written `default_impl!` macro with `#[cfg_attr(not(nightly), derive(Default))]` / `#[cfg_attr(nightly, derive_const(Default))]` — a pure-safe refactor of the Default impl (fixes the nightly-feature build, upstream PR #77). The only functional change is the rand 0.8 -> 0.9 API migration in src/random_state.rs (rand::thread_rng().gen() -> rand::rng().random_range(..=usize::MAX)), which lives entirely behind the optional rand/random_state feature that this workspace does not enable (no rustc-hash feature activation anywhere in the tree), so neither random_state.rs nor rand 0.9 enters our build. No build script, no new ambient capability, no I/O / FFI / process. Publisher Noratrieb (rustc-hash maintainer, rust-lang). Safe extension from the audited 2.1.2 base."
+
+[[audits.rustc-hash]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "2.1.3 -> 2.1.5"
+notes = "Delta 2.1.3 -> 2.1.5, full diff read. FxHasher::finish on 32-bit targets returns rotate_left(15) ^ hash; 64-bit path unchanged (rotate_left(26)). The wide-multiply cfg expression is moved into const FAST_WIDE_MUL. hash_bytes iterates with chunks_exact(16) over the same range as before. Test vectors updated for 32-bit and hash_bytes. Package now includes .github/workflows/publish.yml; rust.yml pins actions by commit. Crate has no unsafe, no dependencies change, no build script."
 
 [[audits.rustls]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -1639,6 +1801,12 @@ criteria = "safe-to-deploy"
 delta = "0.103.14 -> 0.103.15"
 notes = "Removes the in_fips_submission bookkeeping field (FIPS mode now solely try_fips_mode()) and switches docs.rs metadata from all-features to an explicit aws-lc-rs+ring list. No algorithm or verification-logic changes."
 
+[[audits.rustls-webpki]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.103.16 -> 0.103.17"
+notes = "Delta 0.103.16 -> 0.103.17 (commit 7d4f8d83). Certificate parsing records the embedded SCT list extension (1.3.6.1.4.1.11129.2.4.2), which must be one OCTET STRING and may appear once; an added sct module parses RFC 6962 SCT lists and exposes log id and timestamp without verifying SCT signatures; adds spki_for_anchor and VerifiedPath::issuer_spki. Every changed line read including src/sct.rs. No unsafe, no build script, no dependency changes. Chain building, signature, name and revocation checks unchanged."
+
 [[audits.ryu]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -1656,6 +1824,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.1.29 -> 0.1.30"
 notes = "open_current_user/open_local_machine now delegate to a new CertStoreBuilder whose open() makes the same CertOpenStore call as before (same provider, encoding, location shift and NUL-terminated wide name kept alive across the call), with an optional CERT_STORE_READONLY_FLAG. Test-fixture thumbprints updated. No other change."
+
+[[audits.schannel]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.30 -> 0.1.31"
+notes = "Delta replaces the windows-sys dependency with in-crate generated bindings (src/bindings.rs) and a raw-dylib link macro (src/link.rs); the crate has no dependencies now. All lines read. The 54 imported functions, 50 struct layouts and all constants were compared against windows-sys 0.61.2 by script and by compile-time assertions for x86_64-pc-windows-msvc. CERT_CHAIN_PARA is now the two-field form with matching cbSize. Call sites changed for pointer mutability and integer casts only. Network tests replaced by loopback tests. No build script."
 
 [[audits.schemars]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -1747,6 +1921,18 @@ criteria = "safe-to-deploy"
 delta = "1.0.3 -> 1.0.4"
 notes = "Delta reviewed for the 2026-09-27 dependency refresh (local diff of the crates.io sources; library code read, generated doc-only lines and tests grepped for fs, env, process, net and include use). Metadata and license files only; no source change. Mirrored from the docenta repo supply-chain audit performed by the same auditor/owner."
 
+[[audits.siphasher]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.4 -> 1.0.6"
+notes = "Delta 1.0.4 -> 1.0.6, full diff read. Source changes are comments only: licence header URL, an OsRng doc link, and endianness notes on Hash128::as_bytes/as_u128/as_u64 and From<Hash128> for u128. No executable line changed; unsafe sites unchanged. Cargo.toml gains an include list (src/**/*.rs, README, licences), which drops .github and .gitignore from the package, and removes the homepage key. Dependencies and features unchanged, no build script."
+
+[[audits.sirocco]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+version = "0.4.3"
+notes = "Full review of sirocco 0.4.3 (source identical to upstream tag v0.4.3, commit 4d313b64). All library source, build.rs, example and tests read. One unsafe block (src/inflate/decode.rs:465): call to a #[target_feature(bmi2,sse4.1)] function after runtime detection of both features. No FFI, file, network or process use in the library; build.rs runs `$RUSTC --version` and emits one cfg. Decoder checked for offset, length, table-size and resume handling; table size constants recomputed. 296,704 mutated and constructed raw DEFLATE inputs gave the same result as zlib-rs 0.6.10 on aarch64, no panics; the x86_64 dispatch path was reviewed by reading only. In this workspace it is an optional dependency of flate2 that no feature activates: in Cargo.lock, not compiled."
+
 [[audits.smallvec]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -1800,6 +1986,12 @@ criteria = "safe-to-deploy"
 delta = "1.16.4 -> 1.16.5"
 notes = "Reviewed the delta: README and comment re-wrapping plus version metadata only; no code, unsafe or dependency change. Same review as recorded in skyllc-ai/docenta, re-read against this diff."
 
+[[audits.smallvec]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.16.5 -> 1.16.7"
+notes = "Delta is mostly rustfmt restyling. Code changes read in full: Drain::drop restores the tail through a guard and drops the remaining range in place; IntoIter::drop drops the remaining slice in place; DrainFilter and bincode support changes are behind features drain_filter and impl_bincode. Both drop paths checked for bounds and double drop. tests.rs skimmed. No build script, no new dependencies. Package now uses an exclude list; repository URL moved to smallvec/smallvec."
+
 [[audits.snap]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -1817,6 +2009,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.6.4 -> 0.6.5"
 notes = """Entirely cfg-attribute churn adding target_os = "nuttx" and "emscripten" support and enabling tclass_v6/set_tclass_v6 on illumos while dropping illumos from IP_TOS gates. The only non-cfg code additions are a `type IovLen = libc::c_ulong` alias for nuttx and re-gated libc constant imports; no unsafe blocks were added or modified, and no new syscalls beyond the existing socket-option surface reach previously supported targets. No build.rs, no dependency or feature changes; lockfile updates only touch the crate's own version entry."""
+
+[[audits.socket2]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.6.5 -> 0.6.7"
+notes = "Delta 0.6.5 -> 0.6.7 (commit 4104b6ab). MsgHdrMut::with_addr takes the address through an added SockAddr::as_mut_ptr; AF_IUCV address support (Linux x86_64/s390x, feature `all`); unix path_len clamps to the sun_path length; SockAddr::as_unix returns None instead of panicking; added accessors for IP_MINTTL, IPV6_MINHOPCOUNT and SO_EXCLUSIVEADDRUSE. libc minimum 0.2.190. All src changes read; each changed unsafe site checked against its length invariant. No build script."
 
 [[audits.sqlparser]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -1877,6 +2075,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "3.0.2 -> 3.0.3"
 notes = 'Full diff of packaged sources reviewed; the delta is documentation-only. A new "Compatibility notes" section is added to the lib.rs crate docs (covering Modifiers structs, Verbatim variants, and non-exhaustive enums), and the Verbatim variants in expr.rs, generics.rs, item.rs, pat.rs, and ty.rs gain doc warnings linking to it while the old inline exhaustiveness-idiom comments are removed. No executable code changes at all: no unsafe, no filesystem/network/process/env/FFI surface, no build.rs, and Cargo.toml dependencies and features unchanged apart from the version bump. Remaining churn is the dev-only Cargo.lock (roughly 31 changed lines of test-suite dependency bumps) and tests/common/eq.rs, neither of which ships into dependents. Nothing suspicious observed.'
+
+[[audits.sync_wrapper]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.2 -> 1.0.3"
+notes = "Delta 1.0.2 -> 1.0.3, full diff read. src/lib.rs adds #[must_use] to SyncFuture and SyncStream; no other source change, no unsafe code touched. Cargo.toml is regenerated by a newer cargo (build = false, auto* = false, explicit [lib]); dependencies and features unchanged. No build script. A Cargo.lock is now packaged (crates.io sources only)."
 
 [[audits.synstructure]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
@@ -2028,11 +2232,47 @@ criteria = "safe-to-deploy"
 delta = "1.1.2+spec-1.1.0 -> 1.1.3+spec-1.1.0"
 notes = "Single source change in src/lexer/mod.rs `into_vec`: the pre-allocation capacity heuristic changes from `min(stream.len(), usize::MAX / size_of::<Token>())` to `stream.len().div_ceil(4)`, a pure allocation-sizing tweak with no correctness impact since the Vec grows as needed. Remaining diff is manifest include-path normalization, one added clippy allow, version bump, and dev-dependency Cargo.lock churn (snapbox/similar updates). No unsafe, no build.rs (`build = false`), no new runtime dependencies, no fs/net/process/env surface."
 
+[[audits.tracing]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.44 -> 0.1.45"
+notes = "Delta 0.1.44 -> 0.1.45 (commit d7c901a6). The 60,789 removed lines are the test-macros directory: 48 generated macro-matrix test files of 1,266 lines each and one shell script, referenced by neither Cargo.toml nor src. Remaining change: __is_enabled absorbs the never-interest check used by span!/event!/enabled!, level_to_log becomes a function, Instrumented::span_and_inner_pin_mut is public, MSRV 1.71, tracing-attributes minimum 0.1.32. All src changes read. No added unsafe, no build script."
+
+[[audits.tracing-appender]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.5 -> 0.2.6"
+notes = "Delta 0.2.5 -> 0.2.6, full diff read. src/rolling.rs: '# Panics' doc sections added to RollingFileAppender::new and the minutely/hourly/daily/weekly/never constructors; #[allow(deprecated)] added on the match that calls time::format_description::parse and on the test module. src/lib.rs: no_mangle_generic_items removed from the lint list. No change to file handling or other logic, no unsafe touched, dependencies unchanged, no build script."
+
+[[audits.tracing-attributes]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.31 -> 0.1.32"
+notes = "Delta 0.1.31 -> 0.1.32 (proc-macro), full diff read. syn requirement moves 2.0 -> 3.0.6 with field renames (Signature::safety, ItemFn::modifiers, TypeInfer::attrs); MSRV 1.71. attr.rs: duplicate checks for parent and follows_from test their own field. expand.rs: generated async wrapper carries #[allow(clippy::implicit_return)] on its own if/else. Macro code has no file, network, process or environment access and no unsafe. FnModifiers (only `default`) is stored and not re-emitted. No build script."
+
+[[audits.tracing-core]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.36 -> 0.1.37"
+notes = "Delta 0.1.36 -> 0.1.37 (commit 0f4fd7c8). once_cell dependency removed and src/lazy.rs deleted; callsite and dispatcher registries use const Mutex/RwLock initialisers; FieldSet::contains bound corrected to `<`; MSRV 1.71. One added unsafe: const transmute of LevelFilter::OFF to usize at src/metadata.rs:694; the type is repr(transparent) over Option<Level> with a repr(usize) enum and the value is computed at compile time. The unreachable_unchecked in LevelFilter::current that relies on it was rechecked. All src changes read."
+
+[[audits.tracing-subscriber]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.3.23 -> 0.3.24"
+notes = "Delta 0.3.23 -> 0.3.24 (commit 10f1f242). EnvFilter span callbacks return early when there are no dynamic directives; JSON visitor keys become Cow<str> and record_error writes the error and its sources; DateTime formatting writes digits into a fixed 27-byte buffer; on_register_dispatch is forwarded for Option<L> and Vec<L>. All src and test changes read; buffer indices and the has_dynamics equivalence checked. No unsafe changed, no build script, no dependency changes. README line 1 is garbled in the published crate (docs only)."
+
 [[audits.typenum]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.20.0 -> 1.20.1"
 notes = "Delta audit (cargo vet diff 1.20.0 -> 1.20.1). Cargo.toml(.orig)/README: version bump + key reordering and URL/formatting touch-ups (no runtime effect). src/lib.rs: html_root_url 1.20.0 -> 1.20.1 doc attribute only. src/array.rs: macro-hygiene bugfix — the recursive arms of the tarr! macro now invoke $crate::tarr![...] instead of bare tarr![...], so the macro resolves correctly in downstream crates that have not imported tarr into scope (the 'Fixed tarr import resolution' changelog entry). Pure compile-time type-level macro change; no unsafe, no deps, no I/O/FFI/process/network. Publisher paholg (typenum maintainer)."
+
+[[audits.unicode-general-category]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+version = "1.1.0"
+notes = "Full review of 1.1.0. no_std lookup of Unicode 16.0.0 General_Category; no dependencies, no unsafe. build.rs reads OUT_DIR, compiles src/tables.rs into a two-level table and writes OUT_DIR/category.rs; no other file, network or process access. Runtime lookup is two bounds-checked array indexes. tables.rs verified by script to contain only the enum and 4,099 contiguous ranges covering 0..=10FFFF; all 1,114,112 code points and the built lookup for every char match CPython unicodedata 16.0.0."
 
 [[audits.unicode-ident]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -2179,6 +2419,12 @@ criteria = "safe-to-deploy"
 delta = "8.0.5 -> 8.0.6"
 notes = 'Reviewed full diff (4 files, 120/11 lines; upstream PR #128). Only behavioural change: relative PATH entries (tools, ./tools, ../tools) are resolved against the caller-provided cwd instead of the process cwd, via a new is_ordinary_relative_path helper that leaves ~-prefixed, rooted, drive-relative (C:foo) and root-relative (\foo) paths untouched; the Windows empty-PATH-entry filter moves from a cfg to a Sys::is_windows check. Same capability surface (fs read_dir + PATH env lookup), no unsafe, build-script, dependency, or new I/O; new unit + integration tests cover the resolution.'
 
+[[audits.which]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "8.0.6 -> 8.0.7"
+notes = '''Delta 8.0.6 -> 8.0.7, full diff read. src/finder.rs: a query ending in a separator or '/.' is treated as a path and keeps a trailing separator when made absolute, so it no longer resolves to a regular file; which_re/which_re_in now apply the same exists+executable check as which. No unsafe changed, no new dependency, no build script. Noted: on Windows the PATHEXT suffixes are still appended to such a path, so '<cwd>\dir\.EXE' is probed for a query 'dir\'.'''
+
 [[audits.winapi-util]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -2228,6 +2474,12 @@ who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.8.18 -> 0.8.19"
 notes = "Delta reviewed: no unsafe added, no ambient capabilities. Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."
+
+[[audits.xxhash-rust]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.8.19 -> 0.8.21"
+notes = "Delta 0.8.19 -> 0.8.21, full diff read. xxh32.rs: Xxh32::update compares lengths in usize; in 0.8.19 the u32 cast let an update of 2^32 bytes or more be copied into the 16-byte buffer. Checked mem_size stays below 16 on every path. xxh3.rs: SecretInput and the *_with_secret_input functions now require the new unsafe trait ValidAsRef (implemented for &[u8], &mut [u8], [u8; N]) instead of any AsRef<[u8]>, so the validated length cannot change between calls. New empty feature large-input-test and a test file. No new dependency, no build script."
 
 [[audits.yoke]]
 who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
@@ -2411,6 +2663,12 @@ criteria = "safe-to-deploy"
 delta = "0.6.7 -> 0.6.8"
 notes = "Delta reviewed for the 2026-09-27 dependency refresh (local diff of the crates.io sources, read in full unless noted). Style refactors, trace macro fixes and Deflate::new_with_config validated by deflate::init; no new unsafe. Mirrored from the docenta repo supply-chain audit performed by the same auditor/owner."
 
+[[audits.zlib-rs]]
+who = "Robert M1 <50460704+githubrobbi@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.6.8 -> 0.6.10"
+notes = "Delta read in full with surrounding source. Changes: z_stream-backed Inflate/Deflate in the stable API, partially-initialised stream wrappers, window size field, sync-search and prime fixes, wrapping totals, new non-default feature altivec. Each changed unsafe site checked; bounds of window copies and bit-buffer rewind hold. No build script, no new dependencies. Noted: end() and deflate clear_stream_state are safe fns with pointer preconditions (crate-internal without __internal-api); aarch64 compare256 path is wrong on big-endian only."
+
 [[audits.zstd]]
 who = "Robert Nio <50460704+githubrobbi@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -2483,6 +2741,41 @@ trusted-publisher = "github:RustCrypto/block-ciphers"
 start = "2026-04-10"
 end = "2027-07-02"
 
+[[trusted.anstream]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2023-03-16"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
+[[trusted.anstyle]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2022-05-18"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
+[[trusted.anstyle-parse]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2023-03-08"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
+[[trusted.anstyle-query]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2023-04-13"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
+[[trusted.anstyle-wincon]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2023-03-08"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
 [[trusted.anyhow]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -2495,6 +2788,34 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-07-23"
 end = "2027-08-04"
+
+[[trusted.autocfg]]
+criteria = "safe-to-deploy"
+user-id = 539 # Josh Stone (cuviper)
+start = "2019-05-22"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Josh Stone (cuviper)."
+
+[[trusted.bitflags]]
+criteria = "safe-to-deploy"
+user-id = 3204 # Ashley Mannix (KodrAus)
+start = "2019-05-02"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ashley Mannix (KodrAus)."
+
+[[trusted.block-buffer]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-02-24"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) github:RustCrypto/utils."
+
+[[trusted.borsh]]
+criteria = "safe-to-deploy"
+user-id = 134703 # nearprotocol-ci
+start = "2022-01-26"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) nearprotocol-ci."
 
 [[trusted.borsh-derive]]
 criteria = "safe-to-deploy"
@@ -2533,6 +2854,13 @@ user-id = 55123 # rust-lang-owner
 start = "2025-06-09"
 end = "2027-09-27"
 notes = "Mirrored from the docenta repo supply-chain audit performed by the same auditor/owner."
+
+[[trusted.chrono]]
+criteria = "safe-to-deploy"
+user-id = 4556 # Dirkjan Ochtman (djc)
+start = "2022-07-25"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Dirkjan Ochtman (djc)."
 
 [[trusted.cipher]]
 criteria = "safe-to-deploy"
@@ -2573,6 +2901,20 @@ criteria = "safe-to-deploy"
 trusted-publisher = "github:RustCrypto/utils"
 start = "2026-04-02"
 end = "2027-07-02"
+
+[[trusted.colorchoice]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2023-04-13"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ed Page (epage)."
+
+[[trusted.console]]
+criteria = "safe-to-deploy"
+user-id = 4556 # Dirkjan Ochtman (djc)
+start = "2024-12-16"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Dirkjan Ochtman (djc)."
 
 [[trusted.cpubits]]
 criteria = "safe-to-deploy"
@@ -2675,6 +3017,13 @@ user-id = 359 # Sean McArthur (seanmonstar)
 start = "2019-03-13"
 end = "2027-04-23"
 
+[[trusted.hashbrown]]
+criteria = "safe-to-deploy"
+user-id = 2915 # Amanieu d'Antras (Amanieu)
+start = "2019-04-02"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, mozilla, ariel-os, and 1 other already trust(s) Amanieu d'Antras (Amanieu)."
+
 [[trusted.http]]
 criteria = "safe-to-deploy"
 user-id = 359 # Sean McArthur (seanmonstar)
@@ -2710,6 +3059,13 @@ criteria = "safe-to-deploy"
 user-id = 359 # Sean McArthur (seanmonstar)
 start = "2019-03-01"
 end = "2027-04-23"
+
+[[trusted.hyper-rustls]]
+criteria = "safe-to-deploy"
+user-id = 4556 # Dirkjan Ochtman (djc)
+start = "2022-11-15"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Dirkjan Ochtman (djc)."
 
 [[trusted.hyper-util]]
 criteria = "safe-to-deploy"
@@ -2783,9 +3139,30 @@ trusted-publisher = "github:RustCrypto/utils"
 start = "2026-10-14"
 end = "2027-10-29"
 
+[[trusted.jiff]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:BurntSushi/jiff"
+start = "2026-11-02"
+end = "2027-12-29"
+notes = "Publisher trust: bytecode-alliance already trust(s) github:BurntSushi/jiff."
+
+[[trusted.jiff-core]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:BurntSushi/jiff"
+start = "2026-11-02"
+end = "2027-12-29"
+notes = "Publisher trust: bytecode-alliance already trust(s) github:BurntSushi/jiff."
+
+[[trusted.jiff-static]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:BurntSushi/jiff"
+start = "2026-11-02"
+end = "2027-12-29"
+notes = "Publisher trust: bytecode-alliance already trust(s) github:BurntSushi/jiff."
+
 [[trusted.js-sys]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3039,6 +3416,13 @@ start = "2019-02-25"
 end = "2027-07-20"
 notes = "BurntSushi-published, already-trusted publisher; patch bump 0.4.14->0.4.16."
 
+[[trusted.regex-syntax]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-03-30"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Andrew Gallant (BurntSushi)."
+
 [[trusted.reqwest]]
 criteria = "safe-to-deploy"
 user-id = 359 # Sean McArthur (seanmonstar)
@@ -3051,6 +3435,13 @@ user-id = 6825 # Dan Gohman (sunfishcode)
 start = "2021-10-29"
 end = "2027-07-21"
 notes = "Mirrored from the docenta repo supply-chain audit performed by the same auditor/owner."
+
+[[trusted.rustls]]
+criteria = "safe-to-deploy"
+user-id = 2751 # Joe Birr-Pixton (ctz)
+start = "2019-04-02"
+end = "2027-12-29"
+notes = "Publisher trust: mozilla and bytecode-alliance already trust(s) Joe Birr-Pixton (ctz)."
 
 [[trusted.rustversion]]
 criteria = "safe-to-deploy"
@@ -3104,6 +3495,13 @@ user-id = 5906 # Michal 'vorner' Vaner (vorner)
 start = "2019-02-25"
 end = "2027-10-13"
 notes = "Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."
+
+[[trusted.signal-hook-registry]]
+criteria = "safe-to-deploy"
+user-id = 5906 # Michal 'vorner' Vaner (vorner)
+start = "2019-04-28"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Michal 'vorner' Vaner (vorner)."
 
 [[trusted.smallvec]]
 criteria = "safe-to-deploy"
@@ -3230,9 +3628,23 @@ start = "2019-10-18"
 end = "2027-10-13"
 notes = "Mirrored from the uffs-products repo supply-chain audit performed by the same auditor/owner."
 
+[[trusted.uuid-rng-internal]]
+criteria = "safe-to-deploy"
+user-id = 3204 # Ashley Mannix (KodrAus)
+start = "2025-02-05"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Ashley Mannix (KodrAus)."
+
+[[trusted.walkdir]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-06-09"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Andrew Gallant (BurntSushi)."
+
 [[trusted.wasm-bindgen]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3244,7 +3656,7 @@ end = "2027-05-20"
 
 [[trusted.wasm-bindgen-futures]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3256,7 +3668,7 @@ end = "2027-05-20"
 
 [[trusted.wasm-bindgen-macro]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3268,7 +3680,7 @@ end = "2027-05-20"
 
 [[trusted.wasm-bindgen-macro-support]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3280,7 +3692,7 @@ end = "2027-05-20"
 
 [[trusted.wasm-bindgen-shared]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3292,7 +3704,7 @@ end = "2027-05-20"
 
 [[trusted.web-sys]]
 criteria = "safe-to-deploy"
-user-id = 1 # Alex Crichton (alexcrichton)
+user-id = 1
 start = "2019-03-04"
 end = "2027-05-20"
 
@@ -3301,6 +3713,104 @@ criteria = "safe-to-deploy"
 trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
 start = "2026-04-28"
 end = "2027-05-20"
+
+[[trusted.windows]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2021-01-15"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-collections]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-02-06"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-core]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2021-11-15"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-future]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-02-10"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-implement]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2022-01-27"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-interface]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2022-02-18"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-link]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2024-07-17"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-numerics]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2023-05-15"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-reference]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-04-28"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-result]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2024-02-02"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-strings]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2024-02-02"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-sys]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2021-11-15"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-threading]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-04-29"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
+
+[[trusted.windows-time]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2026-05-20"
+end = "2027-12-29"
+notes = "Publisher trust: isrg, zcash, mozilla, ariel-os, and 1 other already trust(s) Kenny Kerr (kennykerr)."
 
 [[trusted.winnow]]
 criteria = "safe-to-deploy"
@@ -3392,6 +3902,20 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2025-12-18"
 end = "2027-08-04"
+
+[[trusted.zstd]]
+criteria = "safe-to-deploy"
+user-id = 3203 # Alexandre Bury (gyscos)
+start = "2019-04-16"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Alexandre Bury (gyscos)."
+
+[[trusted.zstd-safe]]
+criteria = "safe-to-deploy"
+user-id = 3203 # Alexandre Bury (gyscos)
+start = "2019-04-16"
+end = "2027-12-29"
+notes = "Publisher trust: this project already trust(s) Alexandre Bury (gyscos)."
 
 [[trusted.zstd-sys]]
 criteria = "safe-to-deploy"

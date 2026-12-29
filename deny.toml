@@ -117,9 +117,6 @@ skip-tree = [
   # thiserror has version fragmentation (1.x vs 2.x)
   { crate = "thiserror@1", reason = "transitive deps use thiserror 1.x, some use 2.x" },
   { crate = "thiserror-impl@1", reason = "follows thiserror 1.x vs 2.x split" },
-
-  # getrandom version fragmentation from polars transitive deps
-  { crate = "getrandom@0.3", reason = "polars deps use different versions" },
 ]
 
 [sources]
