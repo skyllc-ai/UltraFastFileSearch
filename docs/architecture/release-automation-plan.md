@@ -532,7 +532,7 @@ Contributor                        main branch                GitHub Actions
 | `tier-2.yml` | Weekly cron (coverage, miri, udeps) | ✅ unchanged |
 | `codeql.yml` | Security analysis | ✅ unchanged |
 | `dependabot-review.yml` | Dependabot PR validation | ✅ unchanged |
-| `dependabot-auto-merge.yml` | Auto-merge dependabot PRs | ✅ unchanged |
+| `dependabot-auto-merge.yml` | Auto-merge dependabot PRs | ✅ unchanged (removed 2026-12-29, v0.6.49: no Dependabot PR merges on its own) |
 | `cargo-vet-refresh.yml` | Cargo-vet upkeep | ✅ unchanged |
 | `auto-tag-release.yml` | **Version-diff → release.yml dispatcher** | 🟡 **RESTORED** post-R5 rollback (PR [#160](https://github.com/skyllc-ai/UltraFastFileSearch/pull/160), 2026-05-09) to keep the bespoke `just ship` flow operational while release-plz stays deferred (§R5 rollback deviation row).  Will be deleted again when R5 re-lands (i.e. once `cargo package -p uffs-polars` succeeds end-to-end and `release-plz.yml`'s `push:` trigger is re-enabled). |
 | `release-plz.yml` | **NEW** — release PR generator + release cutter | ➕ created in Phase R3 (shadow) → R4 (active) |
