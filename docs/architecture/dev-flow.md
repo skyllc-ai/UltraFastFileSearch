@@ -160,6 +160,7 @@ and `.github/workflows/tier-2.yml` (all as of commit `185ed8825`).
 | `reuse lint` (SPDX) | ✅ optional | ✅ optional | — | — |
 | `doc-links` (Markdown links + anchors) | ✅ | ✅ | — | — |
 | `manual-joins` (the user manual joins into one document) | ✅ | ✅ | — | — |
+| `fuzz-lock` (the fuzz crate's `Cargo.lock` holds the workspace's dependency versions) | ✅ | ✅ | — | — |
 | `release-scripts` (packing, checksums and macOS signing scripts against stand-ins) | — | ✅ | — | — |
 | CodeQL Rust SAST | — | — | `codeql.yml` on PR | — |
 | `cargo llvm-cov` | — | — | — | ✅ |
@@ -167,9 +168,9 @@ and `.github/workflows/tier-2.yml` (all as of commit `185ed8825`).
 | `cargo hack --each-feature` (feature matrix) | — | — | — | ✅ |
 | `miri` (UB check, narrow deep-dive) | — | — | — | ✅ (4 tests) |
 | `cargo careful` (UB check, broad std-debug-asserts) | — | — | — | ✅ (`uffs-security` + `uffs-mft`) |
-| `cargo mutants` (test-quality, advisory) | — | — | — | ✅ (`uffs-security`, ~198 mutations) |
+| `cargo mutants` (test-quality, hard gate since 2026-12-29) | — | — | — | ✅ (`uffs-security`, a Windows and a Linux leg) |
 | `cargo +1.91 check` (MSRV verification) | — | — | — | ❌ removed 2026-05-18 — workspace is structurally nightly-only (issue #267, §4.7) |
-| `cargo fuzz` (advers-input parsers, advisory) | — | — | — | ✅ (`uffs-mft`, 15 min/target) |
+| `cargo fuzz` (advers-input parsers, hard gate since 2026-12-29) | — | — | — | ✅ (`uffs-mft`, 15 min/target) |
 | cargo-vet imports refresh | — | — | — | weekly PR |
 
 **Key**: ✅ = gate runs here; — = not in this tier; **❌ bold** = gap where
@@ -459,7 +460,7 @@ know the harnesses were ever exercised.
 
 **Resolution**: Closed 2026-05-12 via R3-07 (PR landing this entry).
 The weekly `fuzz` job sits in `tier-2.yml` between `msrv` and
-`tier-2-summary`:
+`tier-2-summary`.  The job as it landed then:
 
 ```yaml
 fuzz:
@@ -505,15 +506,52 @@ Once a corpus baseline is established and known crashes are triaged
 (either fixed or marked as expected via `crashes/` filtering), a
 follow-up PR can promote to hard-fail-on-regression.
 
+**Hard gate since 2026-12-29**: the advisory rollout above never
+reported anything.  The job was cancelled by its time limit in six
+weekly runs in a row, and with `continue-on-error: true` and no place in
+`tier-2-summary` or `notify-failure.needs`, a crash would have gone the
+same way.  Both targets ran 15 minutes each on the pinned nightly
+without a crash, so the job now fails the run on a crash:
+`continue-on-error` is gone, `tier-2-summary` requires the job, and it
+builds with the pinned toolchain (`cargo fuzz`, not
+`cargo +nightly fuzz`, which took whatever nightly the runner resolved
+that week).  `tier-2.yml` is the current definition; the block above is
+the record of the first version.
+
+Three more things changed with it:
+
+- **The harnesses assert.**  They used to discard every result
+  (`let _ = parse_record(..)`), so only a panic could fail them.  They
+  now check what the functions promise: `parse_record` is the base
+  record of `parse_record_full`, a base record carries the record number
+  it was parsed for, `parse_record_zero_alloc` is fixup followed by
+  `parse_record_full`, and `apply_fixup` accepts only a `FILE` record
+  and changes nothing but the last two bytes of a sector.
+- **The corpus is committed** (`crates/uffs-mft/fuzz/corpus/`, 321
+  inputs, about 90 KB): the minimised set (`cargo fuzz cmin`) of what
+  local runs found.  A weekly run starts from its coverage instead of
+  from one input.  `fuzz_apply_fixup` needs it: from an empty corpus
+  libfuzzer did not build a record with matching sector ends in 15
+  minutes, so the code that writes was never reached; its seeds are
+  hand-built records (intact, torn, one to eight sectors, an update
+  sequence array lying over a sector end) and what the fuzzer made of
+  them.  To add to it, run a target locally, then `cargo fuzz cmin
+  <target>`, and commit the new files.
+- **The fuzz crate's `Cargo.lock` is committed** and held to the root
+  lock by the `fuzz-lock` gate.  The job refuses a lock that does not
+  fit the manifests.
+
 **Time-budget choice**: `-max_total_time=900` (15 min per target)
 keeps the wall-clock predictable.  A run-count budget (`-runs=N`)
 would vary wildly based on how quickly libfuzzer finds new
 coverage — fast on day 1 (no corpus), slow on day 30 (saturated
 corpus).
 
-**Long-term**: persist the corpus across runs via `actions/cache`
-with a corpus-versioned key so each weekly run builds on the last
-instead of restarting from zero coverage.  GitHub OSS-Fuzz
+**Corpus across runs**: the committed corpus is what carries over
+(see above).  `actions/cache` was considered and is not used: a weekly
+job sits exactly on its 7-day eviction, so a cached corpus would be
+there some weeks and gone others.  Each run uploads its corpus as an
+artifact; what is worth keeping from it is committed.  GitHub OSS-Fuzz
 integration is the next tier beyond that if the project scales to
 that point.
 
