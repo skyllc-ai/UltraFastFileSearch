@@ -35,9 +35,9 @@
 //!   the SCM applies recovery actions only to an *unexpected* termination.  A
 //!   service that reports `SERVICE_STOPPED` with a non-zero exit code is
 //!   considered to have stopped on purpose and is left alone. Setting the flag
-//!   extends recovery to that case too, which is what makes
-//!   [`super::service::service_main`]'s non-zero exit on a failed serve loop
-//!   actually restart the broker instead of quietly ending it.
+//!   extends recovery to that case too, which is what makes the non-zero exit
+//!   of `service_main` (in `service.rs`) on a failed serve loop actually
+//!   restart the broker instead of quietly ending it.
 
 /// Failure-count reset window, in seconds (24 h).
 ///
@@ -76,7 +76,7 @@ fn restart_actions() -> String {
 ///
 /// Split out from the spawn so the exact argv is unit-testable without a
 /// Windows box or an elevated shell — the same reason
-/// [`super::service::absent_service_signal`] is a free function.
+/// `absent_service_signal` in `service.rs` is a free function.
 ///
 /// `sc.exe` parses `reset=` and `actions=` as option *names* whose values are
 /// separate argv elements (the trailing `=` belongs to the name).  This is the

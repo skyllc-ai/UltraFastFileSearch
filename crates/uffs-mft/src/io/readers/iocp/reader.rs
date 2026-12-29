@@ -429,10 +429,10 @@ unsafe fn iocp_prime_initial_reads(
 /// # Errors
 ///
 /// [`MftError::WaitFailed`] when no completion arrives within
-/// [`IOCP_WAIT_COMPLETION_DEADLINE`], when the wait itself fails, or when the
-/// completion matches no tracked slot.  Every one of those used to be
-/// reported as "no completion this round", which stalled the read loop
-/// permanently instead of ending it.
+/// [`crate::platform::IOCP_WAIT_COMPLETION_DEADLINE`], when the wait itself
+/// fails, or when the completion matches no tracked slot.  Every one of
+/// those used to be reported as "no completion this round", which stalled
+/// the read loop permanently instead of ending it.
 ///
 /// # Safety
 ///
