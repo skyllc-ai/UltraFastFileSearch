@@ -619,10 +619,12 @@ jobs:
       # release. Scan the freshly-built binaries here so the risk surfaces NOW,
       # in the release summary, pointing at the remediation. EARLY WARNING ONLY:
       # a clean result does NOT guarantee winget passes (its cloud/ML validation
-      # uses fresh defs this runner may lack), and a hit never fails the release.
+      # uses fresh defs this runner may lack), and a hit never fails the release:
+      # the script reports a hit and ends with `exit 0` of its own.  Without
+      # that line the step would end with MpCmdRun's exit code for the last
+      # binary scanned (2 for a hit), which is how pwsh steps conclude.
       - name: Defender false-positive early warning
         if: contains(matrix.target, 'windows')
-        continue-on-error: true
         shell: pwsh
         run: |
           $mp = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
@@ -654,6 +656,7 @@ jobs:
             "::notice::Defender early-warning scan clean (defs $sig). Note: winget cloud/ML validation may still differ."
             "### 🛡️ Defender early-warning scan: clean (defs ``$sig``)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           }
+          exit 0
 
       - name: Package binaries
         shell: bash
@@ -1420,16 +1423,17 @@ jobs:
   # workflow via `gh workflow run` (workflow_dispatch) IS a permitted
   # GITHUB_TOKEN action, so this is the robust path.
   #
-  # Non-blocking: `continue-on-error: true` plus the job being outside every
-  # other job's `needs:` graph means a winget hiccup (rate limit, token
-  # rotation, microsoft/winget-pkgs outage) can never fail or roll back an
-  # otherwise-successful release.
+  # No other job needs this one and the release is published before it
+  # starts, so a winget hiccup (rate limit, token rotation, a
+  # microsoft/winget-pkgs outage) cannot undo the release.  It does fail the
+  # run, so that `ci-failure-notify.yml` reports a submission that did not
+  # happen; a manual dispatch of `winget-publish.yml` with the tag repeats
+  # it.
   submit-winget:
     name: 📦 Submit to WinGet
     runs-on: ubuntu-latest
     needs: [release-preparation, create-github-release]
     if: github.repository_owner == 'skyllc-ai'
-    continue-on-error: true
     permissions:
       actions: write # required to dispatch winget-publish.yml via the API
     timeout-minutes: 5
@@ -1470,7 +1474,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: [release-preparation, create-github-release]
     if: github.repository_owner == 'skyllc-ai'
-    continue-on-error: true
     permissions:
       actions: write # required to dispatch release-plz.yml via the API
     timeout-minutes: 5

@@ -37,12 +37,11 @@
 #     gets at most one auto-rerun.  A persistent failure (e.g. real
 #     compile error) thus surfaces normally on the second attempt.
 #
-#   * We deliberately do NOT filter on `conclusion == 'failure'` —
-#     `codeql.yml` uses `continue-on-error: true` (informational
-#     job), so its 429-class failures produce `workflow_run.
-#     conclusion = success` even though the underlying job failed.
-#     Inspecting `jobs[*].conclusion == failure` catches both
-#     cases.
+#   * We deliberately do NOT filter on `conclusion == 'failure'`:
+#     a run GitHub ends concludes `cancelled`, and a failed job in
+#     a run that is still `success` overall is a failure all the
+#     same.  Inspecting `jobs[*].conclusion == failure` catches
+#     every case.
 #
 #   * Transient signatures are matched against the failed job's log
 #     via a single grep -E regex.  Patterns are conservative — only
@@ -325,8 +324,9 @@ jobs:
           # Map watched-workflow name → per-workflow ci-failure label.
           # The mapping mirrors the labels emitted by each workflow's
           # `notify-failure` job (see `pr-fast.yml`, `tier-2.yml`).
-          # CodeQL is intentionally absent — its workflow has no
-          # `notify-failure` job (advisory / `continue-on-error`).
+          # The other watched workflows have no entry: their issues
+          # are filed by `ci-failure-notify.yml`, after this
+          # workflow's rerun window, so none is stale at this point.
           case "${WORKFLOW_NAME}" in
             "PR Fast CI")
               label="ci-failure-pr-fast"
