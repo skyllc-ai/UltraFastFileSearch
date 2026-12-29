@@ -124,6 +124,8 @@ fi
 
 spawn "doc-links" python3 -B scripts/ci/check_doc_links.py --self-test
 
+spawn "manual-joins" python3 -B scripts/docs/build_manual.py --self-test --check
+
 if has_staged_toml_nonvet && command -v taplo >/dev/null 2>&1; then
     # shellcheck disable=SC2086
     spawn "taplo" bash -c "taplo fmt --check $(printf '%s ' $STAGED_TOML_NONVET)"

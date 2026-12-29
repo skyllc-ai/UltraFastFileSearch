@@ -34,7 +34,7 @@ UFFS is built for **exact filename, path, and metadata search** at scales where 
 
 > An open-source NTFS search engine for Windows power users, developers, IT teams, and investigations-style workflows.
 
-📖 **[Full User Manual](docs/user-manual/README.md)** — installation, tutorials, filters, daemon, TUI, MCP integration, and more.
+📖 **[Full User Manual](docs/user-manual/README.md)** — installation, tutorials, filters, daemon, TUI, MCP integration, and more. Each [release](https://github.com/skyllc-ai/UltraFastFileSearch/releases) from v0.6.48 on also carries it as one PDF, `UFFS-User-Manual-<version>.pdf`.
 
 > **Open source, forever.** The UFFS platform — engine, daemon, CLI, and MCP server — is licensed under the [Mozilla Public License 2.0](LICENSE). Code released as part of UFFS Core will never be made less open. Commercial products and enterprise offerings are built on top of the open platform, not by restricting it.
 >

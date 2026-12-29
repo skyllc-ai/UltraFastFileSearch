@@ -882,13 +882,78 @@ jobs:
           retention-days: 30
 
   # ═══════════════════════════════════════════════════════════════════════════
+  # Phase 2b: The user manual as one PDF
+  # ═══════════════════════════════════════════════════════════════════════════
+  #
+  # `docs/user-manual/` joined into one document and printed
+  # (`scripts/docs/build_manual.py`, the same script `just manual-pdf` runs
+  # on a workstation).  A published release is immutable here, so the PDF
+  # cannot be added afterwards: it is built beside the binaries and goes
+  # through the same checksum and attestation steps as every other asset.
+  #
+  # macOS because md2html prints through Chrome, which the macOS image
+  # ships in /Applications, where md2html looks first.  The script needs
+  # no Python package and runs on the image's own python3.
+  build-manual:
+    name: 📖 Build the PDF manual
+    runs-on: macos-latest
+    needs: release-preparation
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # md2html (https://github.com/githubrobbi/md2html) renders the page
+      # and drives Chrome's print.  The release binary is pinned by its
+      # SHA-256: to move to a newer md2html, change both lines together
+      # (`shasum -a 256 md2html-macos-arm64` of the new release's asset).
+      MD2HTML_VERSION: v0.8.10
+      MD2HTML_SHA256: acfa00e6904a3772c755e1b23ad24a08d0c42f0e3e9ac7baada79bff4ed2a1c8
+      RELEASE_TAG: ${{ needs.release-preparation.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+
+      - name: Install md2html (pinned by checksum)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/md2html"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$RUNNER_TEMP/md2html/md2html" \
+            "https://github.com/githubrobbi/md2html/releases/download/${MD2HTML_VERSION}/md2html-macos-arm64"
+          echo "${MD2HTML_SHA256}  $RUNNER_TEMP/md2html/md2html" | shasum -a 256 --check
+          chmod +x "$RUNNER_TEMP/md2html/md2html"
+          echo "$RUNNER_TEMP/md2html" >> "$GITHUB_PATH"
+
+      - name: Build the manual
+        shell: bash
+        run: |
+          set -euo pipefail
+          md2html --version
+          python3 -B scripts/docs/build_manual.py --self-test \
+            --out dist/manual --pdf --ref "$RELEASE_TAG"
+          mkdir -p manual-artifact
+          cp "dist/manual/UFFS-User-Manual-${RELEASE_TAG}.pdf" manual-artifact/
+          ls -la manual-artifact/
+
+      - name: Upload the manual
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uffs-manual
+          path: manual-artifact/
+          if-no-files-found: error
+          retention-days: 30
+
+  # ═══════════════════════════════════════════════════════════════════════════
   # Phase 3: Create GitHub Release
   # ═══════════════════════════════════════════════════════════════════════════
 
   create-github-release:
     name: 📦 Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [release-preparation, build-release-binaries]
+    needs: [release-preparation, build-release-binaries, build-manual]
     timeout-minutes: 15
     # Explicit per-job permissions matrix.  Documents the intent at the
     # point of use rather than relying on inheritance from the workflow-
@@ -951,8 +1016,9 @@ jobs:
               if [[ -f "$file" && "$file" != *"checksums.txt" ]]; then
                 filename=$(basename "$file")
                 # ZIP bundles keep their original name (the platform
-                # suffix is already baked into matrix.artifact-name).
-                if [[ "$filename" == *.zip ]]; then
+                # suffix is already baked into matrix.artifact-name), and
+                # so does the manual (`UFFS-User-Manual-<tag>.pdf`).
+                if [[ "$filename" == *.zip || "$filename" == *.pdf ]]; then
                   cp "$file" "final-release/$filename"
                   continue
                 fi
@@ -1139,7 +1205,8 @@ jobs:
             Also: `uffs-macos-arm64-min.zip`, `uffs-macos-arm64-full.zip`.
           - Raw binaries: `uffs-macos-arm64`, `uffsd-macos-arm64`,
             `uffsmcp-macos-arm64`, `uffs-mft-macos-arm64`, `uffs-update-macos-arm64`.
-          - Intel Macs: run the arm64 build under Rosetta 2.
+          - Intel Macs: no prebuilt binary; build from source (the
+            Installation chapter of the manual has the steps).
 
           ### 🐧 Linux x86_64 — offline MFT analysis
           - **`uffs-linux-x64.zip`** — recommended (normal tier): binaries
@@ -1150,6 +1217,11 @@ jobs:
           - Raw binaries: `uffs-linux-x64`, `uffsd-linux-x64`,
             `uffsmcp-linux-x64`, `uffs-mft-linux-x64`, `uffs-update-linux-x64`.
           - Use with `--mft-file` to analyse captured MFT snapshots on servers, forensics VMs, or in Docker.
+
+          ### 📖 User manual
+          - **`UFFS-User-Manual-${{ needs.release-preparation.outputs.tag }}.pdf`**:
+            every chapter of the [user manual](https://github.com/${{ github.repository }}/blob/${{ needs.release-preparation.outputs.tag }}/docs/user-manual/README.md)
+            in one PDF, for reading offline.
 
           ## 🔐 Verification
 
@@ -1425,7 +1497,7 @@ jobs:
   notify-failure:
     name: 🔔 Notify on Failure
     runs-on: ubuntu-latest
-    needs: [release-preparation, build-release-binaries, create-github-release]
+    needs: [release-preparation, build-release-binaries, build-manual, create-github-release]
     if: failure()
     permissions:
       issues: write

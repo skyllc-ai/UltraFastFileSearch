@@ -26,6 +26,23 @@ install-linux:
     sudo ./packaging/linux/install.sh target/release/uffs
     @printf "\033[0;32m✅ Install complete\033[0m\n"
 
+# The user manual as one PDF: the chapters of docs/user-manual, joined in the
+# order its README lists them.
+#
+#   just manual-pdf            # links point at main
+#   just manual-pdf v0.6.48    # links point at the tag
+#
+# Needs md2html (`brew install githubrobbi/md2html/md2html`) and Chrome, which
+# md2html prints through. Links to other files of the repository point at
+# REF on GitHub: pass the release tag for a release's manual.
+#
+# Output: dist/manual/UFFS-User-Manual.pdf, or UFFS-User-Manual-<REF>.pdf when
+# REF is given (dist/ is gitignored).
+#
+# Build the user manual as one PDF (needs md2html and Chrome).
+manual-pdf REF="main":
+    @python3 -B scripts/docs/build_manual.py --self-test --out dist/manual --pdf --ref {{ REF }}
+
 # Prep a WDSI Defender false-positive submission for a release's winget binaries.
 #
 # Use when a SkyLLC.UFFS winget-pkgs PR trips `Validation-Defender-Error`.
