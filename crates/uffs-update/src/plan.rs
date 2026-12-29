@@ -40,7 +40,7 @@ pub(crate) struct Snapshot {
 pub(crate) struct SnapTarget {
     /// Install directory.
     pub(crate) root: PathBuf,
-    /// Channel (`winget` / `unmanaged` / `dev-build`).
+    /// Channel (`winget` / `homebrew` / `unmanaged` / `dev-build`).
     pub(crate) channel: String,
     /// Binaries present in this root.
     #[serde(default)]
@@ -200,7 +200,8 @@ impl Snapshot {
     }
 
     /// Roots the **updater** owns: `unmanaged` only. `WinGet` roots are
-    /// delegated to `winget upgrade` by `uffs-cli`; dev-build roots are
+    /// delegated to `winget upgrade` by `uffs-cli`; Homebrew roots are left
+    /// to `brew upgrade` (their files are Homebrew's); dev-build roots are
     /// never auto-updated.
     pub(crate) fn unmanaged_targets(&self) -> impl Iterator<Item = &SnapTarget> {
         self.targets
@@ -260,6 +261,30 @@ mod tests {
           "command_line": "uffsd --no-retire" }
       ]
     }"#;
+
+    #[test]
+    fn a_homebrew_root_is_not_the_updaters() {
+        // `uffs --update snapshot` records a Homebrew install under its own
+        // channel: nothing in it is acquired, staged or swapped.
+        let snap: Snapshot = serde_json::from_str(
+            r#"{
+              "schema": 2, "to_version": "0.6.48",
+              "targets": [
+                { "root": "/opt/homebrew/bin", "channel": "homebrew",
+                  "binaries": [ { "name": "uffs", "on_disk_version": "0.6.47" },
+                                { "name": "uffsd", "on_disk_version": "0.6.47" } ] }
+              ],
+              "running": []
+            }"#,
+        )
+        .expect("parse");
+        assert_eq!(snap.unmanaged_targets().count(), 0);
+        assert_eq!(snap.winget_targets().count(), 0);
+        assert!(
+            snap.installed_binaries().is_empty(),
+            "no binary of a Homebrew root is the updater's to replace"
+        );
+    }
 
     #[test]
     fn parses_and_filters_unmanaged() {

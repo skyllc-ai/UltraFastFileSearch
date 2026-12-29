@@ -342,7 +342,10 @@ fn run_acquire(args: &[String]) -> Result<()> {
     // The installed subset across every unmanaged root, deduplicated.
     let binaries = snapshot.installed_binaries();
     if binaries.is_empty() {
-        bail!("no unmanaged binaries to acquire (WinGet roots are delegated to winget)");
+        bail!(
+            "no unmanaged binaries to acquire (WinGet roots are delegated to winget; \
+             a Homebrew install is updated with `brew upgrade uffs`)"
+        );
     }
 
     let plan = AcquirePlan {

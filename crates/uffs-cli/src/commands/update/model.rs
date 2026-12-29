@@ -19,6 +19,10 @@ pub(crate) enum Channel {
     /// Windows Package Manager (portable nested package under
     /// `…\WinGet\Packages\…`).
     WinGet,
+    /// Homebrew (a keg under `<prefix>/Cellar/uffs/<version>/`, linked into
+    /// `<prefix>/bin`). Homebrew owns these files: they are upgraded with
+    /// `brew upgrade` and removed with `brew uninstall`, never by UFFS.
+    Homebrew,
     /// Hand-placed: a manual GitHub-release extract, a copied build, etc.
     Unmanaged,
     /// A cargo `target/{debug,release}` build tree — never auto-updated.
@@ -32,6 +36,7 @@ impl Channel {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::WinGet => "winget",
+            Self::Homebrew => "homebrew",
             Self::Unmanaged => "unmanaged",
             Self::DevBuild => "dev-build",
             Self::Unknown => "unknown",

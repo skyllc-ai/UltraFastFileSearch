@@ -330,13 +330,16 @@ pub(crate) fn build_plan(
     // 2. PATH entries that point at a removed unmanaged/dev root that is
     // *dedicated* to UFFS (only uffs* files) — provably ours, so safe to drop.
     // A shared bin dir (~/bin, ~/.local/bin) is filtered out upstream and
-    // never appears here. WinGet roots are managed by winget. Skipped under
-    // --no-path.
+    // never appears here. WinGet roots are managed by winget, Homebrew roots
+    // by Homebrew. Skipped under --no-path.
     if !args.no_path {
         let path_items: Vec<PlanItem> = report
             .roots
             .iter()
-            .filter(|root| !root.binaries.is_empty() && !matches!(root.channel, Channel::WinGet))
+            .filter(|root| {
+                !root.binaries.is_empty()
+                    && !matches!(root.channel, Channel::WinGet | Channel::Homebrew)
+            })
             .filter(|root| {
                 removable_path_dirs
                     .iter()
@@ -497,7 +500,10 @@ fn is_runtime_stem(stem: &str) -> bool {
 /// when the root has no matching binaries. A `WinGet` root delegates whole to
 /// `winget uninstall` in the RUNTIME (post-shutdown) pass — winget cannot
 /// delete the locked images of a daemon/broker still running from its package
-/// dir — so its Tools pass is empty.
+/// dir — so its Tools pass is empty. A Homebrew root gets no item at all: its
+/// programs are Homebrew's to remove (`brew uninstall uffs`), and deleting the
+/// links in `<prefix>/bin` or the files in the keg would leave Homebrew
+/// listing an install that is gone.
 fn binary_item(root: &InstallRoot, set: StemSet) -> Option<PlanItem> {
     if root.binaries.is_empty() {
         return None;
@@ -524,6 +530,8 @@ fn binary_item(root: &InstallRoot, set: StemSet) -> Option<PlanItem> {
                 dir: root.dir.clone(),
             }
         }
+        // Homebrew's to remove, in either pass.
+        Channel::Homebrew => return None,
         Channel::Unmanaged | Channel::DevBuild | Channel::Unknown => {
             let stems: Vec<String> = root
                 .binaries

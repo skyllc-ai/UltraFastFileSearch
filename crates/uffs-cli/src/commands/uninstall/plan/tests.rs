@@ -585,6 +585,66 @@ fn path_entry_matching_a_removed_root_is_offered_and_respects_no_path() {
     )));
 }
 
+#[test]
+fn homebrew_root_is_left_to_homebrew() {
+    // `uffs` runs from Homebrew's bin, a link into the keg. Neither the
+    // programs nor the PATH entry are UFFS's to remove; the data it wrote is.
+    let report = DetectionReport {
+        roots: vec![root(Channel::Homebrew, Scope::Unknown, "/opt/homebrew/bin")],
+        running: Vec::new(),
+    };
+    let inv = inventory(BrokerServiceState::Absent, 1024);
+    // Even were Homebrew's bin handed in as a removable PATH entry.
+    let on_path = [PathBuf::from("/opt/homebrew/bin")];
+    let plan = build_plan(&report, &inv, &UninstallArgs::default(), &on_path);
+    assert!(!has_target(&plan, |target| matches!(
+        target,
+        PlanTarget::DeleteBinaries { .. }
+    )));
+    assert!(!has_target(&plan, |target| matches!(
+        target,
+        PlanTarget::DelegateWinget { .. }
+    )));
+    assert!(!has_target(&plan, |target| matches!(
+        target,
+        PlanTarget::RemovePathEntry { .. }
+    )));
+    assert!(
+        has_target(&plan, |target| matches!(
+            target,
+            PlanTarget::DeleteDir { .. }
+        )),
+        "the cache and config UFFS wrote are still removed"
+    );
+}
+
+#[test]
+fn homebrew_root_beside_a_hand_placed_one_removes_only_the_hand_placed() {
+    let report = DetectionReport {
+        roots: vec![
+            root(Channel::Homebrew, Scope::Unknown, "/opt/homebrew/bin"),
+            root(Channel::Unmanaged, Scope::Unknown, "/home/me/.local/bin"),
+        ],
+        running: Vec::new(),
+    };
+    let plan = built(
+        &report,
+        &inventory(BrokerServiceState::Absent, 1024),
+        &UninstallArgs::default(),
+    );
+    let deleted: Vec<PathBuf> = plan
+        .items()
+        .filter_map(|item| {
+            if let PlanTarget::DeleteBinaries { dir, .. } = &item.target {
+                Some(dir.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(deleted, vec![PathBuf::from("/home/me/.local/bin")]);
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_user_writable_root_skips_escalation_root_owned_flags_it() {

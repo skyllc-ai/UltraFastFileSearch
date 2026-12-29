@@ -68,6 +68,9 @@ fn source_label(channel: Channel, scope: Scope) -> String {
             Scope::Machine => "winget (machine)".to_owned(),
             Scope::Unknown => "winget".to_owned(),
         },
+        // The command is part of the label: `uffs --uninstall` leaves these
+        // copies in place, and this is where the user reads how to remove them.
+        Channel::Homebrew => "Homebrew (brew uninstall uffs)".to_owned(),
         Channel::Unmanaged => "hand-placed".to_owned(),
         Channel::DevBuild => "dev build".to_owned(),
         Channel::Unknown => "unknown".to_owned(),
@@ -588,7 +591,21 @@ mod tests {
 
     use super::super::inventory::{ArtifactDir, ArtifactKind, BrokerServiceState, Inventory};
     use super::super::plan::RemovalPlan;
-    use super::{Value, analysis_json, human_bytes};
+    use super::{Value, analysis_json, human_bytes, source_label};
+    use crate::commands::update::model::{Channel, Scope};
+
+    #[test]
+    fn a_homebrew_copy_is_labelled_with_the_command_that_removes_it() {
+        assert_eq!(
+            source_label(Channel::Homebrew, Scope::Unknown),
+            "Homebrew (brew uninstall uffs)"
+        );
+        assert_eq!(
+            source_label(Channel::Unmanaged, Scope::Unknown),
+            "hand-placed"
+        );
+        assert_eq!(source_label(Channel::WinGet, Scope::User), "winget (user)");
+    }
 
     #[test]
     fn human_bytes_picks_units() {

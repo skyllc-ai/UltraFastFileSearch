@@ -261,7 +261,8 @@ fn run_automatic_update(report: &DetectionReport, verbose: bool) -> Result<()> {
     // (winget refuses) — split those out as a delegation note instead of a
     // mid-flow failure.
     let delegated = plan.split_off_non_elevated_when_elevated(uffs_mft::platform::is_elevated());
-    plan::print_winget_delegation(&delegated);
+    // Homebrew roots are never touched here either: say how they are updated.
+    plan::print_delegations(&delegated, plan.homebrew_note().as_deref());
 
     if !plan.has_work() {
         plan::print_no_local_work();
@@ -411,9 +412,11 @@ pub(crate) fn detect() -> DetectionReport {
     winget_discover::discover(&mut roots);
 
     // A.2 + A.3 + A.4 — per root: enumerate binaries, classify, version.
+    // Classified with the binaries in hand: a Homebrew install shows only in
+    // where the links in `<prefix>/bin` lead.
     for root in &mut roots {
         root.binaries = binaries::enumerate(&root.dir);
-        let (chan, scope) = channel::classify(&root.dir);
+        let (chan, scope) = channel::classify_root(&root.dir, &root.binaries);
         root.channel = chan;
         root.scope = scope;
     }
