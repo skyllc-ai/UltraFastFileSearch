@@ -31,7 +31,7 @@ pub(crate) struct ReadArgs {
     /// - parallel: Read all chunks then parse in parallel (best for SSD)
     /// - streaming: Sequential reads with immediate parsing (lower memory)
     /// - prefetch: Double-buffered reads for I/O overlap (best for HDD)
-    #[arg(short, long, default_value = "auto")]
+    #[arg(short, long, default_value = "auto", verbatim_doc_comment)]
     pub(crate) mode: String,
 
     /// Merge extension records for complete data (slower).
@@ -392,7 +392,7 @@ pub(crate) struct BenchmarkIndexLeanArgs {
     /// - pipelined: I/O+CPU overlap with single-threaded parsing
     /// - pipelined-parallel: I/O+CPU overlap with multi-core parsing (best for
     ///   HDD)
-    #[arg(short, long, default_value = "auto")]
+    #[arg(short, long, default_value = "auto", verbatim_doc_comment)]
     pub(crate) mode: String,
 
     /// Disable MFT bitmap optimization (read entire MFT sequentially).
