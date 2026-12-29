@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: no Dependabot pull request merges on its own any more. The `dependabot-auto-merge` workflow is removed: it queued every patch-level bump by itself, one full CI run each, and on the day v0.6.48 shipped it queued a bump of the publish action while that release's publish step was still to run. Bot pull requests are read and folded into the next release batch
 - ci: `taiki-e/install-action` 2.91.10 and `release-plz/action` 0.5.150 (Dependabot #656), both pins checked against the upstream tags
 - tests: no CLI integration test goes on to a daemon. Four of them passed a line the CLI accepts and looked at what came back, which is the answer of whichever daemon runs on the machine; with an older one still running, one failed. What the CLI accepts is now pinned beside its check, and the `--` test uses a line the CLI refuses by itself
+- supply-chain: every audit record in `supply-chain/audits.toml` names its auditor with the project's GitHub no-reply address, as the commits do
 
 ### Removed
 
