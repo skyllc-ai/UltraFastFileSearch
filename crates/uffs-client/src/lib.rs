@@ -128,8 +128,8 @@ mod connect_logging;
 #[cfg(feature = "async")]
 mod connect_platform;
 pub mod connect_sync;
-/// Auto-start daemon helpers (`auto_start_daemon`, `is_process_alive`,
-/// `is_daemon_process`) — split off `connect_sync` to keep that file
+/// Auto-start daemon helpers (`auto_start_daemon`, `is_process_alive`)
+/// — split off `connect_sync` to keep that file
 /// under the 800-LOC policy ceiling.
 pub(crate) mod connect_sync_autostart;
 /// Platform-specific `platform_connect` impls and the `rpc_deadline` helper.
@@ -148,6 +148,9 @@ pub(crate) mod connect_sync_errors;
 /// [`protocol::response_status`].
 pub(crate) mod connect_sync_journal;
 pub(crate) mod connect_sync_platform;
+/// Tests of the stale-PID-file checks against real processes.
+#[cfg(test)]
+mod liveness_tests;
 pub use connect_sync_platform::rpc_deadline;
 /// Wire-protocol unit tests for [`connect_sync::UffsClientSync`].
 ///

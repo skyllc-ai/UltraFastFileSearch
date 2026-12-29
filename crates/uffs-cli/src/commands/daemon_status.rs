@@ -627,9 +627,9 @@ fn render_not_running(json: bool) -> Result<()> {
     let pid_path = pid_file_path();
     if pid_path.exists() {
         // A PID file with no reachable daemon is usually stale — but not
-        // always. On Windows `is_pid_alive` confirms the PID is a live
-        // *uffsd* (a recycled PID owned by an unrelated process reads
-        // as not-alive), so a live result here means a real daemon
+        // always. `is_pid_alive` checks that the PID is a live *uffsd*
+        // (a recycled PID owned by an unrelated process reads as
+        // not-alive), so a live result here means a real daemon
         // holds the PID yet the IPC endpoint did not answer: it is
         // still loading, or it is wedged. Say so rather than
         // mislabeling a live daemon "stale".

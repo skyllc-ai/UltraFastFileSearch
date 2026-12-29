@@ -180,15 +180,13 @@ fn watchdog_exe() -> Option<PathBuf> {
 }
 
 /// Is a watchdog already running for this user?
+///
+/// Asked of the system's process list in this process, like the update
+/// detector does: every process whose image this user may read is compared
+/// by file name.
 #[cfg(windows)]
 fn watchdog_running() -> bool {
-    std::process::Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq uffs-watchdog.exe", "/NH"])
-        .output()
-        // AUDIT-OK(bytes): ASCII needle survives lossy byte-exact;
-        // strict parse of tasklist's console-codepage output would
-        // report "not running" and double-spawn the watchdog.
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("uffs-watchdog.exe"))
+    !uffs_mft::platform::process::pids_by_image_name("uffs-watchdog.exe").is_empty()
 }
 
 /// Write the resident marker (`resident.args`) so implicit auto-spawns

@@ -81,6 +81,31 @@ fn is_uffs_daemon_binary(path: &std::path::Path) -> bool {
         || name.starts_with("uffs_daemon")
 }
 
+/// Whether the program running under `pid` is a daemon binary: `Some(true)`
+/// or `Some(false)` when its image can be read, `None` when it cannot (no
+/// such process, or one this process may not look at).
+///
+/// The question of the stale-PID-file checks: is the pid still a daemon of
+/// ours, or has the system given it to another program.
+pub(crate) fn runs_daemon_binary(pid: u32) -> Option<bool> {
+    get_process_exe_path(pid).map(|exe| is_running_daemon_image(&exe))
+}
+
+/// Whether `image`, as the system reports it for a *running* process, is a
+/// daemon binary.
+///
+/// Looser than [`is_uffs_daemon_binary`] on purpose: the file of a running
+/// daemon may have been moved aside or unlinked since it started, and the
+/// system then reports the new name — `uffsd.exe.bak` and `uffsd.exe.discard`
+/// from the updater, `uffsd (deleted)` from Linux.  The process is the
+/// daemon all the same.
+fn is_running_daemon_image(image: &std::path::Path) -> bool {
+    let name = image.file_name().and_then(|osn| osn.to_str()).unwrap_or("");
+    ["uffsd", "uffs-daemon", "uffs_daemon"]
+        .iter()
+        .any(|daemon| name.starts_with(daemon))
+}
+
 /// Verify daemon identity using the PID file at the given path.
 ///
 /// Reads the PID file, extracts the PID and `exe_path_hash`, then:
@@ -254,8 +279,8 @@ fn get_process_exe_path(_pid: u32) -> Option<PathBuf> {
 /// Verify the code signature of the daemon binary (S4.3.8).
 ///
 /// - **macOS**: uses `codesign --verify` (checks Apple code signature)
-/// - **Windows**: uses `Get-AuthenticodeSignature` via PowerShell (checks
-///   Authenticode / Microsoft code signature)
+/// - **Windows**: `WinVerifyTrust`, in this process (the Authenticode signature
+///   embedded in the image)
 /// - **Linux**: no standard code signing — always returns `true`
 ///
 /// Returns `true` if the signature is valid or verification is unavailable.
@@ -305,56 +330,28 @@ fn classify_codesign_output(exe_path: &std::path::Path, out: &std::process::Outp
     false
 }
 
-/// Windows: verify Authenticode signature via PowerShell.
+/// Windows: ask `WinVerifyTrust` in this process, through
+/// [`uffs_security::authenticode::signature_verdict`].
+///
+/// The rule is the Access Broker's: an image that was changed after it was
+/// signed fails; a valid one, an unsigned one and one whose signer this
+/// machine does not know pass.
 #[cfg(target_os = "windows")]
 pub(crate) fn verify_code_signature(exe_path: &std::path::Path) -> bool {
-    let path_str = exe_path.to_string_lossy();
-    let script = format!(
-        "(Get-AuthenticodeSignature '{}').Status",
-        path_str.replace('\'', "''")
-    );
+    use uffs_security::authenticode::{SignaturePolicy, signature_verdict};
 
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output();
-
-    let out = match output {
-        Ok(out) => out,
-        Err(_ps_err) => {
-            tracing::debug!("Code signature verification not available on this platform");
-            return true;
-        }
-    };
-
-    // Strict decode: this status drives the code-signature trust decision,
-    // so invalid UTF-8 fails closed (treat as not-verified) rather than
-    // feeding a U+FFFD-mangled status into the classifier. (WI-4.3)
-    let Ok(stdout) = core::str::from_utf8(&out.stdout) else {
-        tracing::warn!("signature-verify output was not valid UTF-8; treating as unverified");
-        return false;
-    };
-    classify_authenticode_status(exe_path, stdout.trim())
-}
-
-/// Classify an Authenticode status string from PowerShell.
-#[cfg(target_os = "windows")]
-fn classify_authenticode_status(exe_path: &std::path::Path, status: &str) -> bool {
-    match status {
-        "Valid" => {
-            tracing::debug!(exe = %exe_path.display(), "Code signature valid");
-            true
-        }
-        "HashMismatch" | "UnknownError" => {
-            tracing::warn!(exe = %exe_path.display(), "Code signature INVALID — binary may have been tampered with");
-            false
-        }
-        _ => {
-            tracing::debug!(exe = %exe_path.display(), "Binary is not code-signed (acceptable for dev builds)");
-            true
-        }
+    let verdict = signature_verdict(exe_path.as_os_str());
+    let accepted = verdict.satisfies(SignaturePolicy::RejectTampered);
+    if accepted {
+        tracing::debug!(exe = %exe_path.display(), signature = %verdict, "Code signature checked");
+    } else {
+        tracing::warn!(
+            exe = %exe_path.display(),
+            signature = %verdict,
+            "Code signature INVALID — binary may have been tampered with"
+        );
     }
+    accepted
 }
 
 /// Linux + other platforms: no standard code signing mechanism.
@@ -362,4 +359,64 @@ fn classify_authenticode_status(exe_path: &std::path::Path, status: &str) -> boo
 pub(crate) fn verify_code_signature(_exe_path: &std::path::Path) -> bool {
     tracing::debug!("Code signature verification not available on this platform");
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{is_running_daemon_image, is_uffs_daemon_binary, verify_code_signature};
+
+    #[test]
+    fn running_image_is_a_daemon_under_every_name_the_system_reports_for_it() {
+        for image in [
+            "/usr/local/bin/uffsd",
+            r"C:\Users\me\bin\uffsd.exe",
+            // Moved aside by the updater while it runs.
+            r"C:\Users\me\bin\uffsd.exe.bak",
+            r"C:\Users\me\bin\uffsd.exe.discard",
+            // Unlinked while it runs, as Linux reports it.
+            "/usr/local/bin/uffsd (deleted)",
+            "/opt/uffs/uffs-daemon",
+            "/opt/uffs/uffs_daemon_dev",
+        ] {
+            assert!(is_running_daemon_image(&file_name_of(image)), "{image}");
+        }
+        for image in [
+            "/usr/local/bin/uffs",
+            r"C:\Users\me\bin\uffs.exe",
+            r"C:\Users\me\bin\uffsmcp.exe",
+            r"C:\Users\me\bin\uffs-broker.exe",
+            r"C:\Users\me\bin\uffs-watchdog.exe",
+            r"C:\Windows\System32\svchost.exe",
+            "",
+        ] {
+            assert!(!is_running_daemon_image(&file_name_of(image)), "{image}");
+        }
+    }
+
+    /// The identity check after a connect takes the daemon's exact name: a
+    /// file that was moved aside is not the program that was installed.
+    #[test]
+    fn installed_daemon_binary_has_its_exact_name() {
+        assert!(is_uffs_daemon_binary(Path::new("uffsd")));
+        assert!(is_uffs_daemon_binary(Path::new("uffsd.exe")));
+        assert!(!is_uffs_daemon_binary(Path::new("uffsd.exe.bak")));
+        assert!(!is_uffs_daemon_binary(Path::new("uffsd (deleted)")));
+        assert!(!is_uffs_daemon_binary(Path::new("uffs.exe")));
+    }
+
+    /// This test binary is not signed, or carries the linker's own ad-hoc
+    /// signature: either way nothing was changed after signing.
+    #[test]
+    fn own_binary_passes_the_signature_check() {
+        let own = std::env::current_exe().expect("test binary");
+        assert!(verify_code_signature(&own));
+    }
+
+    /// The last component of `path`, whichever separator it was written
+    /// with, so one table serves every platform.
+    fn file_name_of(path: &str) -> std::path::PathBuf {
+        path.rsplit(['/', '\\']).next().map_or_default(Into::into)
+    }
 }

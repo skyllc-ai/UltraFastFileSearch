@@ -56,8 +56,8 @@ pub(crate) fn classify_io_error(err: &io::Error) -> ClientError {
     }
 }
 
-// Auto-start daemon helpers (`auto_start_daemon`, `is_process_alive`,
-// `is_daemon_process`) live in the sibling [`crate::connect_sync_autostart`]
+// Auto-start daemon helpers (`auto_start_daemon`, `is_process_alive`)
+// live in the sibling [`crate::connect_sync_autostart`]
 // module to keep this file under the 800-LOC policy ceiling.
 
 #[cfg(test)]
