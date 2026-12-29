@@ -384,7 +384,11 @@ run a staged-scoped fast gate at commit time and a full bucket-1 +
 bucket-2 gate at push time.  The pre-push gate runs `lint-prod`,
 `lint-tests`, `lint-ci`, `lint-ci-windows`, doc tests, and a smoke
 nextest profile *before* anything reaches CI — so a Windows-only lint
-failure is caught locally without waiting on `pr-fast.yml`.
+failure is caught locally without waiting on `pr-fast.yml`.  It also
+builds the docs twice, for the host (`rustdoc`) and for the Windows
+target (`rustdoc-windows`): the host build compiles `#[cfg(windows)]`
+code out, so only the second one reads its doc comments.  That gate is
+local only; no CI job repeats it.
 
 ---
 

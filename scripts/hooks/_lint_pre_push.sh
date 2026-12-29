@@ -260,6 +260,9 @@ if (( CODE_CHANGED )); then
     if command -v cargo-xwin >/dev/null 2>&1; then
         run_seq "lint-ci-windows" just lint-ci-windows
     fi
+    if command -v cargo-xwin >/dev/null 2>&1; then
+        run_seq "rustdoc-windows" env RUSTDOCFLAGS=-Dwarnings cargo xwin doc --workspace --all-features --no-deps --locked --document-private-items --target x86_64-pc-windows-msvc
+    fi
 fi
 
 # ── Wait on Bucket 1 ───────────────────────────────────────────────────

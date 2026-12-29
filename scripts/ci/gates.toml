@@ -783,6 +783,48 @@ Authoritative gate is `pr-fast.yml::windows-lint` which runs the
 equivalent strict clippy NATIVELY on `windows-latest`.
 """
 
+[[gate]]
+id = "rustdoc-windows"
+label = "rustdoc -D warnings, Windows target (cargo xwin)"
+command = [
+  "env",
+  "RUSTDOCFLAGS=-Dwarnings",
+  "cargo",
+  "xwin",
+  "doc",
+  "--workspace",
+  "--all-features",
+  "--no-deps",
+  "--locked",
+  "--document-private-items",
+  "--target",
+  "x86_64-pc-windows-msvc",
+]
+tiers = ["pre-push"]
+gate_when = "rust_changed"
+hard = false
+tool = "cargo-xwin"
+expected_runtime_secs = 5
+bucket = "seq"
+order = 101
+notes = """
+The `rustdoc` gate documents the workspace for the host, so on the
+macOS and Linux machines that run it every `#[cfg(windows)]` item is
+compiled out and its doc comments are never read.  That is most of
+`uffs-broker` and the I/O half of `uffs-mft`.  This gate runs the same
+command with the same flags for the Windows target.
+
+Added 2026-12-29 after the first such run found six findings no gate
+had seen: three unresolved links (one in `uffs-mft`, two in
+`uffs-broker`) and three links from public docs to private items in
+`uffs-mft`.
+
+Pre-push only, and skipped with the install hint when `cargo-xwin` is
+missing, like `lint-ci-windows`.  It has no CI job: the native Windows
+runner is the most expensive one, and the gate reuses the xwin build
+that `lint-ci-windows` has just made, so it costs seconds here.
+"""
+
 # ─────────────────────────────────────────────────────────────────────
 # Optional / advisory gates — soft-skip with install hint
 # ─────────────────────────────────────────────────────────────────────
