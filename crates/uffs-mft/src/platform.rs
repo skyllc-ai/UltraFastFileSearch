@@ -56,6 +56,10 @@ mod physical;
 /// Image path + pid enumeration — keeps the `unsafe` FFI out of `uffs-cli`.
 #[cfg(windows)]
 pub mod process;
+/// Reading a run list from a volume handle: the checked plan and the reads.
+/// The reads are Windows code; the plan is plain arithmetic, tested everywhere.
+#[cfg(any(windows, test))]
+mod run_read;
 mod system;
 /// `$UpCase` table reading from live NTFS volume.
 pub mod upcase;

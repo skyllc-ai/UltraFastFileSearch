@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- mft: `VolumeHandle::read_runs(runs, size)` reads the clusters of a run list from an open volume and returns exactly `size` bytes: sparse runs read as zeroes, runs past `size` are not read. Each read carries its own offset, so it works on a handle from the Access Broker and on one opened by device path alike; a caller no longer needs `raw_handle()` and a seek for it. A negative cluster number, a cluster size of zero and a length that overflows are `InvalidData` errors
+
 ### Changed
 
 - mft: one implementation of the multi-sector fixup. `parse::apply_fixup` is `ntfs::apply_usa_fixup` behind the `FILE` magic check, and what a `false` leaves behind is defined: the buffer untouched when the update sequence array is unusable (fewer than two entries, outside the record, or reaching the end of the first sector), every sector end restored when a sector is torn. It used to stop at the first torn sector with the earlier ones restored and the later ones not. `apply_fixup` is `#[must_use]`; the three places that dropped its answer (the `$UpCase` read, the metafile record read and the `$MFT` extent read) now handle a damaged record. **Breaking for library users:** `fixup_file_record`, a second copy of `apply_fixup`, is removed
