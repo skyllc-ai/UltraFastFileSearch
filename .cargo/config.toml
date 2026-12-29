@@ -8,9 +8,6 @@
 # WINDOWS DROPBOX USERS: Set environment variable to avoid file locking:
 #   set CARGO_TARGET_DIR=C:\rust-target\uffs
 #
-# PREREQUISITES:
-#   cargo install sccache
-#
 # =============================================================================
 
 [build]
@@ -21,34 +18,17 @@
 # Windows users can set: CARGO_TARGET_DIR=C:\rust-target\uffs
 target-dir = "target"
 
-# sccache + incremental=false is the canonical local cache policy.
-# Paired here (not split between `.cargo/config.toml` and `just/shared.just`)
-# so every cargo invocation — including those spawned by git hooks,
-# rust-script, IDE plugins, etc. — inherits both settings as one atomic
-# config.  sccache refuses to wrap rustc when CARGO_INCREMENTAL=1 because
-# incremental artifacts are non-cacheable; pairing them here eliminates
-# the drift that caused v0.5.71's sccache-inheritance bug (Bug B in
-# docs/architecture/dev-flow.md § 5.2).  See
-# docs/architecture/dev-flow-implementation-plan.md § 2.1 / 6.4 and
-# https://doc.rust-lang.org/cargo/reference/config.html#build
+# `incremental = false` is the checked-in cache policy: incremental
+# artifacts are large and no compiler cache can reuse them.
 #
-# The wrapper is a SHIM, not `sccache` itself (issue #587): it forwards to
-# sccache when installed and execs rustc directly when it is not.  Naming
-# `sccache` here made the whole repo unbuildable anywhere sccache is
-# absent — every cargo invocation died with
-#   error: could not execute process `sccache .../rustc -vV` (never executed)
-# which is exactly why Dependabot's cargo updater could never open a PR
-# (its container has no sccache), and the same wall a fresh clone hits
-# before `cargo install sccache`.  The Bug B pairing above is unaffected:
-# both keys still live here, in one place; only the wrapper's value moved
-# behind a shim.
-#
-# The path is resolved relative to the WORKSPACE ROOT (the parent of this
-# `.cargo/` directory) — verified empirically; a `../`-prefixed form does
-# NOT resolve.  Windows uses the `.cmd` twin next to it; set
-# `RUSTC_WRAPPER=scripts\dev\rustc-wrapper.cmd` there if you invoke cargo
-# directly rather than through `just`.
-rustc-wrapper = "scripts/dev/rustc-wrapper"
+# No `rustc-wrapper` is set here.  A wrapper named in a checked-in config
+# has to exist everywhere the repository is built, and it does not:
+# Dependabot's cargo updater copies the manifests and this file into its
+# container, without tools and without the rest of the tree.  Naming
+# `sccache` failed there (issue #587), and so did the in-repo shim that
+# replaced it (`could not execute process .../scripts/dev/rustc-wrapper`,
+# its weekly runs up to 2026-12-28).
+# To use sccache, opt in on your machine: `export RUSTC_WRAPPER=sccache`.
 incremental = false
 
 [net]

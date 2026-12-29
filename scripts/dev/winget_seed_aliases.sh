@@ -119,7 +119,7 @@ while IFS= read -r line; do
 
       # Not in the archive? Never declare it — winget validates every
       # NestedInstallerFile against the zip and fails the whole PR.
-      if [[ -n "$zip_listing" ]] && ! printf '%s\n' "$zip_listing" | grep -qxF "$rel"; then
+      if [[ -n "$zip_listing" ]] && ! grep -qxF "$rel" <<< "$zip_listing"; then
         echo "⚠️  ${alias} (${rel}) is NOT in the archive — skipping (would fail validation)."
         absent=$((absent + 1))
         rel=''

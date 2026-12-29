@@ -29,9 +29,6 @@ if [[ ! -d "$CRATE_DIR" ]]; then
   exit 1
 fi
 
-# Convert crate name to its Rust path (uffs-mft -> uffs_mft)
-CRATE_RUST="${CRATE//-/_}"
-
 cat <<EOF
 # Visibility audit — \`$CRATE\`
 

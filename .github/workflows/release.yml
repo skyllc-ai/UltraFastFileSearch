@@ -58,15 +58,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Override `.cargo/config.toml`'s `rustc-wrapper = "sccache"` setting.
-  # sccache is a developer-machine convenience (`cargo install sccache`);
-  # GitHub-hosted runners don't have it pre-installed, so every `cargo`
-  # invocation fails immediately with `could not execute process sccache …`
-  # (see fork test run #24777036796 where all three build targets hit
-  # exit code 101 on this).  An empty `RUSTC_WRAPPER` disables the wrapper
-  # without touching config.toml (which would hurt local dev UX).
-  # `pr-fast.yml` carries the same override for the same reason.
-  RUSTC_WRAPPER: ""
   # NOTE: no workflow-level RUSTFLAGS here.  Each matrix row carries its own
   # `rustflags` field so every target gets a stable CPU baseline appropriate
   # for its ISA — never `target-cpu=native`, because a release binary built
@@ -254,7 +245,11 @@ jobs:
           # action-gh-release's REST path; a colliding tag would be
           # silently treated as "already created" and the build would
           # publish over the existing one.
-          if git tag -l | grep -q "^${TAG}$"; then
+          # Asked of git by name, not by piping the whole list into
+          # `grep -q`: under `pipefail` grep leaves at the first match, git
+          # dies of SIGPIPE, the pipeline is "false" and the guard lets an
+          # existing tag through.
+          if [[ -n "$(git tag -l "${TAG}")" ]]; then
             echo "::error title=Tag ${TAG} already exists::A git tag for ${TAG} already exists.  Bump the version in Cargo.toml + CHANGELOG.md and re-dispatch."
             exit 1
           fi
@@ -838,7 +833,7 @@ jobs:
                     "${BINDIR}/uffs" "$stage/UFFS.app"
                   ;;
                 *-linux-*)
-                  cp -r assets/brand/icons/hicolor   "$stage/assets/"
+                  cp -R assets/brand/icons/hicolor   "$stage/assets/"
                   cp assets/brand/uffs-hero-1024.png "$stage/assets/"
                   mkdir -p "$stage/packaging/linux"
                   cp packaging/linux/install.sh      "$stage/packaging/linux/"

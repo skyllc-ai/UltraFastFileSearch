@@ -34,9 +34,6 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
-  # Disable sccache in CI - it's configured in .cargo/config.toml for local dev
-  # but not installed on GitHub Actions runners
-  RUSTC_WRAPPER: ""
   # Limit parallel jobs to reduce memory pressure during Polars compilation.
   # GitHub Actions ubuntu-latest runners (16 GB / 4 vCPU) cannot host parallel
   # link-stages of every workspace binary — each pulls polars + axum + rmcp +
@@ -638,8 +635,9 @@ jobs:
   # Why time-budget (not run-count budget):
   #
   #   `cargo fuzz run -- -max_total_time=900` (15 min per target) is
-  #   deterministic about wall-clock cost (30 min for both targets,
-  #   well under the 60-min job timeout).  A run-count budget
+  #   deterministic about wall-clock cost (30 min for both targets;
+  #   the build is its own step, up to about 33 min without a cache,
+  #   and the job's limit is 90).  A run-count budget
   #   (`-runs=N`) would vary wildly depending on how quickly
   #   libfuzzer finds new coverage — fast on day 1 (no corpus), slow
   #   on day 30 (saturated corpus).  Time-budget keeps the Tier 2
@@ -655,7 +653,12 @@ jobs:
   fuzz:
     name: Tier 2 / cargo-fuzz (uffs-mft)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A cold build of the two targets (sanitizer build of uffs-mft and
+    # Polars) takes about 33 minutes, the two fuzz budgets 30.  The
+    # limit was 60: every cold week the job was ended while it saved
+    # its cache, so the next week was cold again and the whole run
+    # concluded `cancelled`.
+    timeout-minutes: 90
     # Advisory in the initial rollout — see header comment.  Promote
     # to a hard gate via a follow-up PR once a corpus baseline is
     # established and known crashes are triaged.
@@ -689,12 +692,18 @@ jobs:
         with:
           tool: cargo-fuzz
 
+      - name: Build the fuzz targets
+        # Its own step, so the build time is not counted as fuzzing
+        # time and shows on its own line.  `--target` for the reason
+        # given on the run steps below.
+        run: |
+          cd crates/uffs-mft
+          cargo +nightly fuzz build --target x86_64-unknown-linux-gnu
+
       - name: Run cargo-fuzz fuzz_parse_record (15 min budget)
         # `-max_total_time=900` caps each target at 15 min wall-
-        # clock.  Both targets together fit comfortably in the
-        # 60-min job timeout.  No corpus seed yet — the very first
-        # run starts from random bytes and discovers coverage
-        # organically.
+        # clock.  No corpus seed yet — the very first run starts
+        # from random bytes and discovers coverage organically.
         #
         # `--target x86_64-unknown-linux-gnu` is required because
         # cargo-fuzz ≥0.13 defaults to `x86_64-unknown-linux-musl`,

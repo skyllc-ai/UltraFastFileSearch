@@ -130,11 +130,9 @@ Use them for work-in-progress commits on a feature branch. CI will still enforce
 
 ### Keeping hook output fast
 
-The hooks are tuned for an sccache-warm workspace. If you notice cold-cache slowness, verify:
+The hooks reuse the shared `target/` directory, so they are fast after the first build. If they are slow, check that `target/` is not being wiped by unrelated tools.
 
-- `cargo install sccache` is installed and `.cargo/config.toml` has `rustc-wrapper = "sccache"` (default).
-- `sccache --show-stats` shows a healthy cache-hit rate after a few rebuilds.
-- The shared `target/` directory is not being wiped by unrelated tools.
+The repository names no compiler cache. To use sccache for your own `cargo` runs, install it (`cargo install sccache`) and set `RUSTC_WRAPPER=sccache` in your environment; `sccache --show-stats` shows the hit rate. The `just` recipes and the hooks run the compiler directly either way.
 
 See `@scripts/hooks/_lint_fast.sh` and `@scripts/hooks/_lint_pre_push.sh` for the shared parallel runners both the hooks and the `just` recipes call into — edit there when adjusting the gate set, not in the hooks themselves.
 

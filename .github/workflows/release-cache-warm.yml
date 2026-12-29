@@ -101,12 +101,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Override `.cargo/config.toml`'s `rustc-wrapper = "sccache"` setting
-  # for the same reason `release.yml` does — sccache isn't preinstalled
-  # on GitHub-hosted runners and would crash every `cargo` invocation
-  # at exec time.  Empty `RUSTC_WRAPPER` disables the wrapper without
-  # touching `config.toml`.
-  RUSTC_WRAPPER: ""
 
 jobs:
   warm:

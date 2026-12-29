@@ -28,7 +28,7 @@ while IFS='|' read -r path lines; do
     continue
   fi
 
-  if ! sed -n '1,60p' "$path" | grep -Eq '^//! Exception:'; then
+  if ! grep -Eq '^//! Exception:' <<< "$(sed -n '1,60p' "$path")"; then
     printf 'MISSING_COMMENT: %s (%s LOC)\n' "$path" "$lines"
     status=1
   fi

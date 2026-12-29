@@ -55,12 +55,6 @@ env:
   # Match local policy (.cargo/config.toml sets `incremental = false`)
   # so green-locally ↔ green-in-CI.
   CARGO_INCREMENTAL: 0
-  # sccache is configured for local dev via .cargo/config.toml; the
-  # GitHub-hosted runners don't have it installed, so we explicitly
-  # disable the wrapper here.  An empty RUSTC_WRAPPER defeats the
-  # config value without touching .cargo/config.toml (which would
-  # hurt local dev UX).
-  RUSTC_WRAPPER: ""
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
   CARGO_BUILD_JOBS: 2

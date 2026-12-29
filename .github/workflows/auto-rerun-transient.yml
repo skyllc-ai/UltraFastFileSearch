@@ -60,6 +60,8 @@
 #
 #   * `actions: write` — required to call POST
 #     /repos/.../actions/runs/<id>/rerun-failed-jobs.
+#   * `checks: read` — the annotations of a job GitHub ended before
+#     it produced a log (GET /repos/.../check-runs/<id>/annotations).
 #   * `contents: read` — implicit (no repo content fetched).
 #
 # Cost / volume:
@@ -77,6 +79,13 @@ on:
       - "PR Fast CI"
       - "🔍 CodeQL (Rust SAST)"
       - "🌙 UFFS Tier 2 Nightly CI"
+      # Scheduled, read-only workflows: a retry repeats a check and
+      # publishes nothing.  The release, release-plz and WinGet
+      # workflows are left out on purpose: a retry there could repeat
+      # a publish step, and a person decides that.
+      - "🐤 Nightly Canary"
+      - "🔥 Release cache warm"
+      - "📦 crates.io dry-run + semver-checks"
     types: [completed]
 
 # Default to ZERO permissions; the single job below grants only what
@@ -114,6 +123,7 @@ jobs:
       github.event.workflow_run.conclusion == 'failure'
     permissions:
       actions: write
+      checks: read
       contents: read
     timeout-minutes: 5
 
@@ -142,12 +152,16 @@ jobs:
           #       forced to stop`, `context deadline exceeded`.
           #   - Disk / resource:
           #       `No space left on device`.
+          #   - No runner:
+          #       `was not acquired by Runner` (GitHub had no hosted
+          #       runner to give the job; it has no log, the text is
+          #       in the job's annotations).
           #
           # Genuine code failures (compile errors, test failures,
           # clippy violations) do NOT match these — they produce
           # distinct error strings (`error[E0`, `assertion failed`,
           # `error: ...`, etc.) that we deliberately don't list.
-          TRANSIENT_PATTERN: 'Too Many Requests|\b429\b|failed to download|Failed to download archive|ECONNRESET|Connection reset by peer|EAI_AGAIN|unable to resolve host|Network is unreachable|runner has lost contact|The runner was forced to stop|context deadline exceeded|No space left on device'
+          TRANSIENT_PATTERN: 'Too Many Requests|\b429\b|failed to download|Failed to download archive|ECONNRESET|Connection reset by peer|EAI_AGAIN|unable to resolve host|Network is unreachable|runner has lost contact|The runner was forced to stop|context deadline exceeded|No space left on device|was not acquired by Runner'
         shell: bash
         run: |
           set -euo pipefail
@@ -158,10 +172,13 @@ jobs:
           # Fetch failed jobs in the latest attempt.  `filter=latest`
           # restricts to the most-recent attempt's jobs (defensive —
           # we already know run_attempt == 1, but explicit is safer).
+          # A job GitHub could not give a runner ends as `cancelled`
+          # inside a run that concludes `failure`, so cancelled jobs
+          # are read too; `rerun-failed-jobs` re-runs both kinds.
           mapfile -t failed_jobs < <(
             gh api \
               "/repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100" \
-              --jq '.jobs[] | select(.conclusion == "failure") | "\(.id) \(.name)"'
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.name)"'
           )
 
           if [[ "${#failed_jobs[@]}" -eq 0 ]]; then
@@ -191,15 +208,19 @@ jobs:
             job_name="${entry#* }"
 
             # `gh api .../logs` follows the 302 redirect and prints
-            # the log body.  If the log is gone (>90 days old, which
-            # can't happen here since we always run within seconds
-            # of failure), the API returns 410 and gh exits non-
-            # zero; the `|| true` keeps us going so a single missing
-            # log doesn't kill the whole inspection.
-            log_text="$(gh api "/repos/${GH_REPO}/actions/jobs/${job_id}/logs" 2>/dev/null || true)"
+            # the log body.  A job that never reached a runner has no
+            # log and the API answers 404: that is an expected answer
+            # here, not an error of this script, and what GitHub says
+            # about such a job is in its annotations.  The job id is
+            # also its check-run id.
+            if ! log_text="$(gh api "/repos/${GH_REPO}/actions/jobs/${job_id}/logs" 2>/dev/null)"; then
+              log_text=""
+            fi
+            annotations="$(gh api "/repos/${GH_REPO}/check-runs/${job_id}/annotations" --jq '.[].message')"
+            evidence="${log_text}"$'\n'"${annotations}"
 
-            if [[ -z "${log_text}" ]]; then
-              printf '     ⚠️  could not fetch log for job %s (%s); skipping.\n' \
+            if [[ -z "${log_text}" && -z "${annotations}" ]]; then
+              printf '     ⚠️  job %s (%s) has neither a log nor an annotation; skipping.\n' \
                 "${job_id}" "${job_name}"
               continue
             fi
@@ -209,11 +230,10 @@ jobs:
             # speed.  We pull the matched line so the workflow log
             # records WHICH pattern fired (useful for debugging
             # pattern coverage over time).
-            if matched_signature="$(printf '%s\n' "${log_text}" | grep -E -m1 "${TRANSIENT_PATTERN}" || true)" \
-               && [[ -n "${matched_signature}" ]]; then
+            if matched_signature="$(grep -E -m1 "${TRANSIENT_PATTERN}" <<< "${evidence}")"; then
               printf '     🎯 transient signature in job %s (%s):\n' \
                 "${job_id}" "${job_name}"
-              printf '        %s\n' "$(printf '%s' "${matched_signature}" | head -c 200)"
+              printf '        %s\n' "${matched_signature:0:200}"
               matched_job="${job_name}"
               found_transient=1
               break
@@ -224,7 +244,7 @@ jobs:
           done
 
           if [[ "${found_transient}" != "1" ]]; then
-            printf '🚫 No transient signatures found in any failed-job log; not rerunning.\n'
+            printf '🚫 No transient signature in any failed job (log and annotations); not rerunning.\n'
             printf '   This is the right outcome for genuine failures — they should\n'
             printf '   stay red so a human can investigate.\n'
             exit 0

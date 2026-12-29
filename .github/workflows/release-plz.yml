@@ -297,17 +297,8 @@ on:
 permissions: {}
 
 env:
-  # sccache is configured for local dev via .cargo/config.toml
-  # (`rustc-wrapper = "sccache"`); the GitHub-hosted runners don't
-  # have it installed, so release-plz's internal `cargo package`
-  # invocation dies with "could not execute process `sccache ...`
-  # (never executed)".  An empty RUSTC_WRAPPER defeats the config
-  # value without touching .cargo/config.toml (which would hurt
-  # local dev UX).  Mirrors the same guard in pr-fast.yml.
-  RUSTC_WRAPPER: ""
   # Match local policy (.cargo/config.toml sets `incremental = false`)
-  # so green-locally ↔ green-in-CI, and so sccache's CARGO_INCREMENTAL
-  # refusal can't resurface here.
+  # so green-locally ↔ green-in-CI.
   CARGO_INCREMENTAL: 0
 
 jobs:

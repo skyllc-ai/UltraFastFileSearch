@@ -66,7 +66,7 @@ STAGED_ALL=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || tru
 STAGED_TOML=$(printf '%s\n' "$STAGED_ALL" | grep '\.toml$' || true)
 STAGED_TOML_NONVET=$(printf '%s\n' "$STAGED_TOML" | grep -v '^supply-chain/' || true)
 STAGED_VET=$(printf '%s\n' "$STAGED_TOML" | grep '^supply-chain/' || true)
-has_staged_rs()          { printf '%s\n' "$STAGED_ALL" | grep -q '\.rs$';   }
+has_staged_rs()          { grep -q '\.rs$' <<< "$STAGED_ALL";   }
 has_staged_toml_nonvet() { [[ -n "${STAGED_TOML_NONVET//[[:space:]]/}" ]]; }
 has_staged_vet()         { [[ -n "${STAGED_VET//[[:space:]]/}" ]]; }
 has_any_staged()         { [[ -n "${STAGED_ALL//[[:space:]]/}" ]]; }

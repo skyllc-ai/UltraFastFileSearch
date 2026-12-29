@@ -35,6 +35,14 @@
 #     - `status == 'completed'` + `conclusion == 'failure'` →
 #        either a real failure (no transient signature matched) or
 #        the retry also failed → FILE / UPDATE tracking issue.
+#     - `status == 'completed'` + `conclusion == 'cancelled'` →
+#        FILE / UPDATE when a job in it failed, or GitHub ended a
+#        job itself (time limit, retired runner image, no runner).
+#        A run a person or a newer push cancelled has neither and
+#        is skipped.  Without this case a run with one failed job
+#        and one job GitHub ended concludes `cancelled` and nobody
+#        hears of it: the canary did that for seven weeks, and the
+#        Tier 2 fuzz job every week it ran past its limit.
 #
 # Coverage:
 #
@@ -50,6 +58,8 @@
 # Permissions:
 #
 #   * `actions: read`  - required to call GET /repos/.../actions/runs/<id>.
+#   * `checks: read`   - the annotations of a cancelled job, which say
+#     whether GitHub ended it (GET /repos/.../check-runs/<id>/annotations).
 #   * `contents: read` - implicit (issue body links to commits).
 #   * `issues: write`  - required to create / comment on / update issues.
 
@@ -97,15 +107,18 @@ jobs:
     #   * pull_request events: PR authors see their own failures
     #     directly; tracking issues are only for main-branch
     #     pushes and scheduled runs.
-    #   * conclusion: only failed runs trigger this workflow's
-    #     notify path (success runs already mean no notification
-    #     is needed, even if a transient signature was matched).
+    #   * conclusion: failed runs, and cancelled or timed-out runs
+    #     (the `Decide` step tells a run GitHub ended from one a
+    #     person cancelled).  Success runs already mean no
+    #     notification is needed, even if a transient signature
+    #     was matched.
     if: >-
       github.repository_owner == 'skyllc-ai' &&
-      github.event.workflow_run.conclusion == 'failure' &&
+      contains(fromJSON('["failure", "cancelled", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
       github.event.workflow_run.event != 'pull_request'
     permissions:
       actions: read
+      checks: read
       contents: read
       issues: write
     timeout-minutes: 5
@@ -147,8 +160,15 @@ jobs:
       - name: Decide whether to notify
         id: decide
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
           STATUS: ${{ steps.status.outputs.status }}
           CONCLUSION: ${{ steps.status.outputs.conclusion }}
+          # What GitHub writes on a job it ended itself: over the
+          # job's time limit, a runner image that no longer exists,
+          # no hosted runner to give it.
+          ENDED_BY_GITHUB: 'exceeded the maximum execution time|is not supported|was not acquired by Runner'
         shell: bash
         run: |
           set -euo pipefail
@@ -169,7 +189,31 @@ jobs:
             exit 0
           fi
 
-          # Case 3: completed + non-success.  Either a genuine failure
+          # Case 3: the run concluded `cancelled`.  That is a failure
+          # when a job in it failed or GitHub ended one, and nothing to
+          # report when a person or a newer push cancelled the run.
+          if [[ "${CONCLUSION}" == "cancelled" ]]; then
+            jobs_json="$(gh api "/repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100")"
+            failed_jobs="$(jq -r '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length' <<< "${jobs_json}")"
+            ended_jobs=0
+            while read -r job_id; do
+              if [[ -z "${job_id}" ]]; then
+                continue
+              fi
+              notes="$(gh api "/repos/${GH_REPO}/check-runs/${job_id}/annotations" --jq '.[].message')"
+              if grep -Eq "${ENDED_BY_GITHUB}" <<< "${notes}"; then
+                ended_jobs=$((ended_jobs + 1))
+              fi
+            done < <(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<< "${jobs_json}")
+            printf 'Cancelled run: %s failed job(s), %s job(s) ended by GitHub.\n' "${failed_jobs}" "${ended_jobs}"
+            if [[ "${failed_jobs}" == "0" && "${ended_jobs}" == "0" ]]; then
+              printf '🛑 Cancelled by a person or a newer run; no notification needed.\n'
+              echo "notify=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          # Case 4: completed + non-success.  Either a genuine failure
           # (no transient signature matched, so auto-rerun didn't fire)
           # or a transient failure whose retry ALSO failed (attempt 2+
           # is fully consumed).  Either way, this is real and human
@@ -239,7 +283,7 @@ jobs:
             // (auto-rerun saw no transient signature) or a retry
             // that ALSO failed (genuinely persistent flake).
             const attemptNote = attempt === '1'
-              ? 'auto-rerun-transient saw no transient signature in the failed-job logs → genuine failure on first attempt'
+              ? 'first attempt, and auto-rerun-transient did not retry it: it found no transient signature, or it does not watch this workflow'
               : `auto-rerun-transient dispatched a retry but attempt ${attempt} also failed → persistent flake or real regression`;
 
             const body = [

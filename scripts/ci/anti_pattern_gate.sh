@@ -37,7 +37,7 @@ report() {
 has_audit_ok() {
   local file="$1" lineno="$2"
   # Matched line itself.
-  if sed -n "${lineno}p" "$file" | grep -Eq '// *AUDIT-OK\('; then
+  if grep -Eq '// *AUDIT-OK\(' <<< "$(sed -n "${lineno}p" "$file")"; then
     return 0
   fi
   # Walk upward through the CONTIGUOUS `//` comment block directly above
@@ -49,10 +49,10 @@ has_audit_ok() {
     local line
     line="$(sed -n "${probe}p" "$file")"
     # Stop at the first non-comment, non-blank line (end of the block).
-    if ! printf '%s\n' "$line" | grep -Eq '^[[:space:]]*//'; then
+    if ! grep -Eq '^[[:space:]]*//' <<< "$line"; then
       break
     fi
-    if printf '%s\n' "$line" | grep -Eq '// *AUDIT-OK\('; then
+    if grep -Eq '// *AUDIT-OK\(' <<< "$line"; then
       return 0
     fi
     probe=$(( probe - 1 ))
@@ -71,7 +71,7 @@ run_rule() {
     # itself BE a lossy conversion / anti-pattern — it only mentions the
     # token (e.g. doc comments on the approved decoder). Anti-patterns are
     # about executable code, not prose.
-    if printf '%s\n' "$content" | grep -Eq '^[[:space:]]*//'; then
+    if grep -Eq '^[[:space:]]*//' <<< "$content"; then
       continue
     fi
     if has_audit_ok "$file" "$lineno"; then
@@ -115,8 +115,8 @@ while IFS=: read -r file lineno content; do
   [[ -n "$file" ]] || continue
   # Allow it inside the documented legacy compat helper.
   if grep -Eq 'fn set_file_permissions_owner_only' "$file" \
-     && sed -n "$(( lineno > 12 ? lineno - 12 : 1 )),${lineno}p" "$file" \
-        | grep -Eq 'fn set_file_permissions_owner_only'; then
+     && grep -Eq 'fn set_file_permissions_owner_only' \
+          <<< "$(sed -n "$(( lineno > 12 ? lineno - 12 : 1 )),${lineno}p" "$file")"; then
     continue
   fi
   if has_audit_ok "$file" "$lineno"; then continue; fi
