@@ -28,6 +28,12 @@ pub mod drive_letter;
 /// daemon dispatch safety net, so both agree on what a leading `X:`
 /// means.
 pub mod drive_pattern;
+/// Search patterns that ask for files by extension (`*.dll`,
+/// `>.*\.(jpg|png)$`).
+///
+/// Shared by the CLI parse layer and the daemon dispatch safety net, as
+/// [`drive_pattern`] is.
+pub mod ext_pattern;
 mod extents;
 /// Logical Cluster Number newtype — signed cluster identifier used
 /// by `FSCTL_GET_RETRIEVAL_POINTERS` and the on-disk data-run decoder.
@@ -59,6 +65,7 @@ mod volume;
 pub use bitmap::MftBitmap;
 pub use drive_letter::{DriveLetter, DriveLetterError};
 pub use drive_pattern::split_drive_prefix;
+pub use ext_pattern::extensions_of_name_pattern;
 pub use extents::MftExtent;
 pub use lcn::Lcn;
 // Export DriveType unconditionally (needed for tests), but Windows-specific

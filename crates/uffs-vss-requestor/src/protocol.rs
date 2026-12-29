@@ -11,26 +11,20 @@ use std::io::BufRead;
 
 use serde::{Deserialize, Serialize};
 
+use crate::snapshot::SnapshotDescriptor;
+
 /// Helper → Broker messages.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type")]
 pub(crate) enum HelperEvent {
     /// The snapshot was created; the Broker may now hand out a read
     /// lease against `snapshot_device_object`.
-    Ready {
-        /// The snapshot set's GUID, canonical `{...}` string form.
-        snapshot_set_id: String,
-        /// This specific snapshot's GUID, canonical `{...}` string form.
-        snapshot_id: String,
-        /// The VSS provider's GUID, canonical `{...}` string form.
-        provider_id: String,
-        /// The original volume's name, if the shim reported one.
-        original_volume_name: Option<String>,
-        /// The snapshot's device path, if the shim reported one.
-        snapshot_device_object: Option<String>,
-        /// Snapshot creation time, Unix milliseconds.
-        created_at_unix_ms: i64,
-    },
+    ///
+    /// The descriptor's fields are written beside `"type": "Ready"`, as
+    /// they were when this variant listed them itself. It is boxed: five
+    /// strings and a timestamp, against three small fields at most in the
+    /// other events.
+    Ready(Box<SnapshotDescriptor>),
     /// The snapshot set was explicitly deleted in response to
     /// [`BrokerCommand::Release`].
     Released,
@@ -89,4 +83,49 @@ pub(crate) fn read_command(reader: &mut impl BufRead) -> std::io::Result<Option<
     let command = serde_json::from_str(line.trim_end())
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     Ok(Some(command))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HelperEvent;
+    use crate::snapshot::SnapshotDescriptor;
+
+    /// The Broker reads `Ready` as one flat JSON object: the `type` tag
+    /// beside the descriptor's own fields (its mirror in
+    /// `uffs-broker`'s `vss_helper` picks `snapshot_id` and
+    /// `snapshot_device_object` out of it). Carrying the descriptor in a
+    /// box must not nest it.
+    #[test]
+    fn ready_is_one_flat_object_beside_its_type_tag() {
+        let event = HelperEvent::Ready(Box::new(SnapshotDescriptor {
+            snapshot_set_id: "{set}".to_owned(),
+            snapshot_id: "{snap}".to_owned(),
+            provider_id: "{prov}".to_owned(),
+            original_volume_name: Some(r"\\?\Volume{v}\".to_owned()),
+            snapshot_device_object: None,
+            created_at_unix_ms: 1_700_000_000_000,
+        }));
+        let line = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            line,
+            concat!(
+                r#"{"type":"Ready","snapshot_set_id":"{set}","snapshot_id":"{snap}","#,
+                r#""provider_id":"{prov}","original_volume_name":"\\\\?\\Volume{v}\\","#,
+                r#""snapshot_device_object":null,"created_at_unix_ms":1700000000000}"#,
+            )
+        );
+    }
+
+    /// The unit events stay a bare tag.
+    #[test]
+    fn unit_events_are_a_bare_type_tag() {
+        assert_eq!(
+            serde_json::to_string(&HelperEvent::Released).unwrap(),
+            r#"{"type":"Released"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&HelperEvent::Pong).unwrap(),
+            r#"{"type":"Pong"}"#
+        );
+    }
 }

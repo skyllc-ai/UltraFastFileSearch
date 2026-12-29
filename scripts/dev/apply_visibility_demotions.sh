@@ -44,7 +44,6 @@ while IFS= read -r ROW; do
   # Extract fields between backticks/pipes
   FILE=$(echo "$ROW" | awk -F'`' '{print $2}')
   LINE=$(echo "$ROW" | awk -F'|' '{gsub(/^ +| +$/, "", $3); print $3}')
-  KIND=$(echo "$ROW" | awk -F'|' '{gsub(/^ +| +$/, "", $4); print $4}')
   IDENT=$(echo "$ROW" | awk -F'`' '{print $4}')
 
   if [[ -z "$FILE" ]] || [[ -z "$LINE" ]] || [[ -z "$IDENT" ]]; then
@@ -75,7 +74,7 @@ while IFS= read -r ROW; do
   fi
 
   # Sanity check: line must contain `pub ` (not `pub(`) before our edit
-  if ! echo "$BEFORE" | grep -qE '^\s*pub\s'; then
+  if ! grep -qE '^\s*pub\s' <<< "$BEFORE"; then
     echo "SKIP line $LINE doesn't match expected pub pattern: $BEFORE" >&2
     SKIPPED=$((SKIPPED + 1))
     continue

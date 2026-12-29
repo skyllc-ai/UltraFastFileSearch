@@ -478,12 +478,13 @@ pub(crate) fn serialize_compact_to_writer<W: io::Write>(
     index: &DriveCompactIndex,
     writer: &mut W,
 ) -> io::Result<()> {
-    write_compact_sections(index, &index.children, &index.trigram, writer)
+    write_compact_sections(index, &DerivedSections::held_by(index), writer)
 }
 
 /// [`serialize_compact_to_writer`] for an index that may carry a delta
-/// overlay: the children and trigram sections are rebuilt from the records
-/// for the write instead of taken from the stale bases.
+/// overlay: every section derived from the records (children, trigram, bloom
+/// and path trie) is rebuilt for the write instead of taken from the index,
+/// whose copies date from before the delta.
 ///
 /// Equivalent to serialising a `fold_delta_for_save`d copy, without copying
 /// the records and names first — for a 30 M-record drive that copy alone is
@@ -496,24 +497,69 @@ pub(crate) fn serialize_compact_folded_to_writer<W: io::Write>(
     if index.delta.is_none() {
         return serialize_compact_to_writer(index, writer);
     }
-    let children = ChildrenIndex::build(&index.records);
-    let trigram = TrigramIndex::build(&index.records, &index.names, index.fold);
-    write_compact_sections(index, &children, &trigram, writer)
+    write_compact_sections(index, &DerivedSections::rebuilt_from(index), writer)
 }
 
-/// Write every section of `index`, taking the children and trigram CSRs from
-/// `children` / `trigram` (see [`serialize_compact_folded_to_writer`]).
+/// The sections of the file that are derived from the records: what
+/// [`DriveCompactIndex::compact_base`] rebuilds, less the extension index,
+/// which is not written.
+struct DerivedSections<'idx> {
+    /// Parent to children CSR.
+    children: Cow<'idx, ChildrenIndex>,
+    /// Name trigram CSR.
+    trigram: Cow<'idx, TrigramIndex>,
+    /// Names and extensions on the drive.
+    bloom: Cow<'idx, crate::bloom::Bloom>,
+    /// Directory paths.
+    path_trie: Cow<'idx, crate::path_trie::PathTrie>,
+}
+
+impl<'idx> DerivedSections<'idx> {
+    /// The sections `index` holds, for an index without a delta.  The bloom
+    /// and the trie are built when the index carries none (one built by
+    /// struct literal), so the file always has both.
+    fn held_by(index: &'idx DriveCompactIndex) -> Self {
+        Self {
+            children: Cow::Borrowed(&index.children),
+            trigram: Cow::Borrowed(&index.trigram),
+            bloom: index
+                .bloom
+                .as_ref()
+                .map_or_else(|| Cow::Owned(index.build_bloom()), Cow::Borrowed),
+            path_trie: index
+                .path_trie
+                .as_ref()
+                .map_or_else(|| Cow::Owned(index.build_path_trie()), Cow::Borrowed),
+        }
+    }
+
+    /// Every section built from `index`'s records as they are now.
+    fn rebuilt_from(index: &DriveCompactIndex) -> Self {
+        Self {
+            children: Cow::Owned(ChildrenIndex::build(&index.records)),
+            trigram: Cow::Owned(TrigramIndex::build(
+                &index.records,
+                &index.names,
+                index.fold,
+            )),
+            bloom: Cow::Owned(index.build_bloom()),
+            path_trie: Cow::Owned(index.build_path_trie()),
+        }
+    }
+}
+
+/// Write every section of `index`, taking those derived from the records
+/// from `derived` (see [`serialize_compact_folded_to_writer`]).
 fn write_compact_sections<W: io::Write>(
     index: &DriveCompactIndex,
-    children: &ChildrenIndex,
-    trigram: &TrigramIndex,
+    derived: &DerivedSections<'_>,
     writer: &mut W,
 ) -> io::Result<()> {
     let record_count = index.records.len();
     let names_len = index.names.len();
 
-    let (csr_offsets, csr_values) = children.as_csr();
-    let (tri_keys, tri_offsets, tri_values) = trigram.as_csr();
+    let (csr_offsets, csr_values) = derived.children.as_csr();
+    let (tri_keys, tri_offsets, tri_values) = derived.trigram.as_csr();
 
     // Header (26 bytes for v3+)
     writer.write_all(COMPACT_MAGIC)?;
@@ -548,19 +594,9 @@ fn write_compact_sections<W: io::Write>(
         writer.write_all(bytes.get(..usize::from(len)).unwrap_or(bytes))?;
     }
 
-    // v9: bloom + path-trie sections.  See `serialize_compact` for
-    // the rationale on the `Cow`-based borrow-or-build fallback.
-    let bloom_section: Cow<'_, crate::bloom::Bloom> = index
-        .bloom
-        .as_ref()
-        .map_or_else(|| Cow::Owned(index.build_bloom()), Cow::Borrowed);
-    filters_io::write_bloom_section(writer, bloom_section.as_ref())?;
-
-    let trie_section: Cow<'_, crate::path_trie::PathTrie> = index
-        .path_trie
-        .as_ref()
-        .map_or_else(|| Cow::Owned(index.build_path_trie()), Cow::Borrowed);
-    filters_io::write_trie_section(writer, trie_section.as_ref())?;
+    // v9: bloom + path-trie sections.
+    filters_io::write_bloom_section(writer, derived.bloom.as_ref())?;
+    filters_io::write_trie_section(writer, derived.path_trie.as_ref())?;
 
     // v10: frs_to_compact section.  Symmetric with the
     // [`Vec<u8>`]-backed [`serialize_compact`] path.
@@ -961,7 +997,7 @@ fn rebuild_ext_names(
         .max()
         .map_or(0, usize::from);
     let mut table: Vec<Option<Box<str>>> = vec![None; max_id + 1];
-    if let Some(slot) = table.get_mut(0) {
+    if let Some(slot) = table.first_mut() {
         *slot = Some(Box::from(""));
     }
     let mut fold_buf = Vec::with_capacity(64);

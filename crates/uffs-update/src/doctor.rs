@@ -21,7 +21,8 @@ use anyhow::Result;
 use uffs_fetch::github;
 
 use crate::orchestrate::asset_name;
-use crate::{apply, journal, plan, proc, restore};
+use crate::recover::{self, Pending, Recovery};
+use crate::{apply, plan, restore};
 
 /// How long the doctor waits on the broker pipe before calling it down
 /// (short — this is a probe, not the restore-time readiness gate; off
@@ -166,10 +167,14 @@ pub(crate) fn run(opts: &DoctorOpts) -> bool {
     }
     let update_dir = resolve_update_dir(opts);
     check_dirs(update_dir.as_deref(), opts.stage.as_deref(), &mut report);
-    check_journal(update_dir.as_deref(), opts.repair, &mut report);
+    let settled = check_journal(update_dir.as_deref(), opts.repair, &mut report);
     if let Some(snap) = snapshot.as_ref() {
-        check_stale_backups(snap, opts.repair, &mut report);
-        check_services(snap, opts.repair, &mut report);
+        // An update that is running, interrupted or unreadable still needs its
+        // `.bak` files, and may have services stopped on purpose.
+        if settled {
+            check_stale_backups(snap, opts.repair, &mut report);
+        }
+        check_services(snap, opts.repair && settled, &mut report);
     }
     check_broker(&mut report);
     if opts.offline {
@@ -291,46 +296,74 @@ fn writable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Report (and optionally heal) an in-flight or interrupted update.
-fn check_journal(update_dir: Option<&Path>, repair: bool, report: &mut Report) {
-    let Some(dir) = update_dir else { return };
+/// Report (and optionally heal) an in-flight or interrupted update. `true`
+/// when no update is left unfinished, so its leftovers are free to reclaim.
+fn check_journal(update_dir: Option<&Path>, repair: bool, report: &mut Report) -> bool {
+    let Some(dir) = update_dir else { return true };
     let path = dir.join("journal.json");
-    if !path.exists() {
-        report.add(Health::Ok, "No in-flight update", None);
-        return;
+    match recover::pending(&path) {
+        Ok(Pending::Nothing) => {
+            report.add(Health::Ok, "No in-flight update", None);
+            true
+        }
+        Ok(Pending::InProgress) => {
+            report.add(
+                Health::Warn,
+                "An update is in progress",
+                Some("owner process alive".to_owned()),
+            );
+            false
+        }
+        Ok(Pending::Interrupted) if repair => heal(&path, report),
+        Ok(Pending::Interrupted) => {
+            report.add(
+                Health::Warn,
+                "Interrupted update found",
+                Some("owner gone — run `uffs --update repair` to resume or roll back".to_owned()),
+            );
+            false
+        }
+        Err(err) => {
+            report.add(
+                Health::Fail,
+                "Journal present but unreadable",
+                Some(format!("{err:#}")),
+            );
+            false
+        }
     }
-    let Ok(jrnl) = journal::Journal::load(&path) else {
-        report.add(
-            Health::Warn,
-            "Journal present but unreadable",
-            Some(path.display().to_string()),
-        );
-        return;
-    };
-    let owner_alive = proc::is_alive(jrnl.owner_pid);
-    if owner_alive {
-        report.add(
-            Health::Warn,
-            "An update is in progress",
-            Some("owner process alive".to_owned()),
-        );
-        return;
-    }
-    if !repair {
-        report.add(
-            Health::Warn,
-            "Interrupted update found",
-            Some("owner gone — run `uffs --update repair` to resume or roll back".to_owned()),
-        );
-        return;
-    }
-    match crate::recover::recover(&path) {
-        Ok(outcome) => report.add(
-            Health::Ok,
-            "Interrupted update healed",
-            Some(format!("{outcome:?}")),
-        ),
-        Err(err) => report.add(Health::Fail, "Recovery failed", Some(err.to_string())),
+}
+
+/// Finish or undo the interrupted update at `path`; `true` once it is settled.
+fn heal(path: &Path, report: &mut Report) -> bool {
+    match recover::recover(path) {
+        Ok(Recovery::InProgress) => {
+            report.add(
+                Health::Warn,
+                "An update is in progress",
+                Some("another process took the interrupted update over".to_owned()),
+            );
+            false
+        }
+        Ok(outcome) => {
+            report.add(
+                Health::Ok,
+                "Interrupted update healed",
+                Some(outcome.to_string()),
+            );
+            if !outcome.still_down().is_empty() {
+                report.add(
+                    Health::Fail,
+                    "Service restart failed after the recovery",
+                    Some(outcome.still_down().join(", ")),
+                );
+            }
+            true
+        }
+        Err(err) => {
+            report.add(Health::Fail, "Recovery failed", Some(format!("{err:#}")));
+            false
+        }
     }
 }
 
@@ -364,17 +397,14 @@ fn check_stale_backups(snapshot: &plan::Snapshot, repair: bool, report: &mut Rep
     }
 }
 
-/// Count `.bak` files in `dir` whose live sibling exists (sweepable).
+/// Count the leftovers in `dir` that [`apply::sweep_stale_backups`] reclaims.
 fn count_stale_backups(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     entries
         .flatten()
-        .filter(|entry| {
-            let bak = entry.path();
-            bak.extension().is_some_and(|ext| ext == "bak") && bak.with_extension("").exists()
-        })
+        .filter(|entry| apply::is_stale(&entry.path()))
         .count()
 }
 
@@ -384,15 +414,15 @@ fn check_services(snapshot: &plan::Snapshot, repair: bool, report: &mut Report) 
     let mut down = Vec::new();
     for running in &snapshot.running {
         // The broker runs as a LocalSystem service. A non-elevated uffs-update
-        // can't `OpenProcess` a SYSTEM-owned pid, so `proc::is_alive` false-
-        // negatives on it — which would flag a perfectly healthy broker as
-        // "down" and then trigger a doomed (also elevation-gated) restart.
-        // Its authoritative liveness is the serving pipe (what check_broker
-        // probes too), so use that for the broker instead of pid liveness.
+        // cannot be relied on to inspect a SYSTEM-owned pid, and a false
+        // negative would flag a perfectly healthy broker as "down" and then
+        // trigger a doomed (also elevation-gated) restart. Its authoritative
+        // liveness is the serving pipe (what check_broker probes too), so use
+        // that for the broker instead of pid liveness.
         let alive = if running.component == "broker" {
             restore::broker_pipe_ready(DOCTOR_PIPE_PROBE_MS)
         } else {
-            proc::is_alive(running.pid)
+            running.is_running()
         };
         if alive {
             report.add(

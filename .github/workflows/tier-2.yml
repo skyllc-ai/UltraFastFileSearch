@@ -34,14 +34,11 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
-  # Disable sccache in CI - it's configured in .cargo/config.toml for local dev
-  # but not installed on GitHub Actions runners
-  RUSTC_WRAPPER: ""
   # Limit parallel jobs to reduce memory pressure during Polars compilation.
   # GitHub Actions ubuntu-latest runners (16 GB / 4 vCPU) cannot host parallel
   # link-stages of every workspace binary — each pulls polars + axum + rmcp +
   # mimalloc + ring through its dep graph and consumes multiple GB during `ld`.
-  # The previous cap of 2 was still being pre-empted with exit 143 / SIGTERM
+  # The previous cap of 2 was still being preempted with exit 143 / SIGTERM
   # mid-link of the workspace bins (issue #83, runs 24984887285 attempts 1+2),
   # so this drops to 1 — fully serialised compile/link.  Wall time goes up
   # modestly (≈10 → ≈14 min on warm cache) but stays well within the
@@ -78,7 +75,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -87,7 +84,7 @@ jobs:
           cache-on-failure: 'true'
 
       - name: Install tools
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov,cargo-nextest
 
@@ -99,7 +96,7 @@ jobs:
         run: cargo llvm-cov nextest --locked --workspace --all-features --lcov --output-path lcov.info
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: lcov.info
           # Explicit slug so the uploader doesn't have to infer the repo
@@ -142,7 +139,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -160,7 +157,7 @@ jobs:
         # of the workflow-level cap doesn't silently re-introduce
         # parallel linking.  GitHub Actions step-env > workflow-env,
         # so divergence here would defeat the fix.  Background:
-        # ubuntu-latest's 16 GB / 4 vCPU pre-empted the runner mid-link
+        # ubuntu-latest's 16 GB / 4 vCPU preempted the runner mid-link
         # of the workspace binaries even at parallelism 2 (issue #83,
         # run 24984887285 attempts 1+2 — both died ~60 s after the
         # last `Compiling …` line, mid-`ld`).  Serialised link is
@@ -183,7 +180,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -192,7 +189,7 @@ jobs:
           cache-on-failure: 'true'
 
       - name: Install cargo-udeps
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-udeps
 
@@ -258,7 +255,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -267,7 +264,7 @@ jobs:
           cache-on-failure: 'true'
 
       - name: Install cargo-hack
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-hack
 
@@ -308,7 +305,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -393,9 +390,9 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         # `rust-toolchain.toml` already pins a known-good nightly
         # plus `rust-src` (needed for `-Zbuild-std` which cargo-
-        # careful uses internally).  `rustup show` installs the
+        # careful uses internally).  `rustup toolchain install` installs the
         # pinned channel + components.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -408,7 +405,7 @@ jobs:
           cache-on-failure: 'true'
 
       - name: Install cargo-careful
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-careful
 
@@ -451,10 +448,11 @@ jobs:
   #   * **missed** — all tests still passed with the mutation in
   #     place → either the mutated code is dead, or there's a test
   #     gap.  Bad (or at least: worth a human look).
-  #   * **timeout** — the mutated program looped forever; the
-  #     per-mutant timeout (configured in `mutants.toml` at repo
-  #     root) bounded the runtime.  Treated like "caught" since the
-  #     mutation produced a behaviour the tests rejected.
+  #   * **timeout** — the tests did not finish with the mutation in
+  #     place; the per-mutant timeout (configured in `mutants.toml`
+  #     at repo root) ended the run.  Not a catch: no test said the
+  #     mutation was wrong.  cargo-mutants exits non-zero for it,
+  #     like for a missed mutant.
   #
   # Why scoped to `uffs-security` (and not `--workspace`):
   #
@@ -472,51 +470,52 @@ jobs:
   #   measurable test-quality signal there that no other tool in
   #   this pipeline produces.
   #
-  # Why `windows-latest` (not `ubuntu-latest`):
+  # Why one leg per platform:
   #
-  #   The single highest-value file in `uffs-security` for
-  #   mutation testing is `src/pipe.rs` (Windows named-pipe
-  #   security helpers — the privilege-elevation IPC surface).
-  #   That file is `#![cfg(windows)]` at file level, so its tests
-  #   only compile on Windows.  On `ubuntu-latest` the inaugural
-  #   run (commit `e8b6bdf`, 2026-05-18 nightly, refs issue #267)
-  #   produced 153 MISSED mutations — all inside `pipe.rs`,
-  #   because the Linux runner cannot compile the test code that
-  #   would catch them.  This was a structural false-negative,
-  #   not a real test-quality signal.
+  #   cargo-mutants does not evaluate `cfg`: a mutant in code the
+  #   runner does not compile can only come back "missed".  The
+  #   inaugural Linux run (commit `e8b6bdf`, refs issue #267) reported
+  #   153 missed mutants that way, all in the Windows named-pipe code.
+  #   Platform code in `uffs-security` therefore lives in files named
+  #   for their platform (`win.rs`, `unix.rs`, `macos.rs`, `linux.rs`),
+  #   and each leg leaves out the files of the other platforms by
+  #   name.  `mutants.toml` documents the convention.
   #
-  #   The other ~56 cross-platform mutations (keystore, runtime-
-  #   dir, FNV hashing) compile on both platforms; moving the
-  #   whole job to Windows keeps that coverage *and* unlocks the
-  #   pipe.rs coverage that's the actual mutation-testing prize.
-  #   Running both platforms in parallel would test the cross-
-  #   platform 56 twice for marginal additional signal at
-  #   ~2× the Windows-runner $/min cost — single-Windows is the
-  #   honest cost-benefit choice.
+  #   * windows — DACLs, DPAPI, the named pipe, Authenticode, and all
+  #     code every platform compiles.
+  #   * linux — mode bits, the file key, the `kill(2)` probe, the XDG
+  #     paths, and the cross-platform code again (same mutants, the
+  #     Unix tests).
   #
-  # Why advisory (job allowed to fail without breaking the workflow):
+  #   `macos.rs` (Keychain item, `~/Library` paths) has no leg: it
+  #   needs a macOS runner and a login keychain.  Its mutants are run
+  #   on a Mac with the command in `mutants.toml`.
   #
-  #   We have NO baseline of "expected missed mutations" yet — this
-  #   is the first run.  The initial post-merge run will produce a
-  #   numerical baseline (e.g. "12 missed out of 209"); a follow-up
-  #   PR can then promote the gate to hard-fail-on-regression once
-  #   that baseline is recorded in `mutants.out/`.
+  # A hard gate: 0 missed and 0 timeouts on both legs, or the job and
+  # the workflow fail.  It was advisory until every mutant was caught
+  # (2026-12-29: Windows 177 of 177 viable, Linux 85 of 85).
   #
   # Tier R3-04 of `docs/architecture/code-quality/lint-posture.md`.
   mutants:
-    name: Tier 2 / cargo-mutants (uffs-security)
-    runs-on: windows-latest
+    name: Tier 2 / cargo-mutants (uffs-security, ${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    # Advisory in the initial rollout — see header comment.  Promote
-    # to a hard gate via a follow-up PR once we have a baseline of
-    # "expected missed mutations" and can fail on regression.
-    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            leave-out: --exclude unix.rs --exclude macos.rs --exclude linux.rs
+          - platform: linux
+            os: ubuntu-latest
+            leave-out: --exclude win.rs --exclude macos.rs
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -524,34 +523,40 @@ jobs:
           # Dedicated cache key — cargo-mutants does many short
           # per-mutant rebuilds and benefits from its own cache so
           # the regular workspace builds don't evict mutation-test
-          # artifacts (and vice-versa).  `-windows` suffix scopes
-          # the cache to the Windows runner (rust-cache already
-          # includes the OS in its prefix, but the explicit suffix
-          # makes the platform pin visible in the cache UI).
-          shared-key: tier-2-mutants-windows
+          # artifacts (and vice-versa).  The platform suffix keeps
+          # the two legs apart (rust-cache already includes the OS
+          # in its prefix; the suffix makes it visible in the cache
+          # UI).
+          shared-key: tier-2-mutants-${{ matrix.platform }}
           cache-on-failure: 'true'
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-mutants
 
       - name: Run cargo-mutants on uffs-security
-        # `--jobs 4` matches `windows-latest`'s 4-core capacity.
+        # `--jobs 4` matches the 4 cores of both runners.
         # `--no-shuffle` gives deterministic mutant ordering, which
         # is useful when comparing successive runs.
         # `mutants.toml` at repo root supplies `additional_cargo_args
-        # = ["--locked"]`, `timeout_multiplier = 2.0`, and exclusion
-        # globs / regexes — see that file for justification of each.
+        # = ["--locked"]` and `timeout_multiplier = 2.0`.  The
+        # `--exclude` flags name the platform files this runner does
+        # not compile (see the header comment); nothing else is left
+        # out.
         #
         # Explicit `shell: bash` because GitHub-Actions' default
         # shell on Windows runners is PowerShell, which does NOT
         # honour the `\` line-continuation; bash on Windows runners
         # (provided by Git-for-Windows) does.
         shell: bash
+        env:
+          LEAVE_OUT: ${{ matrix.leave-out }}
         run: |
+          read -r -a leave_out <<< "$LEAVE_OUT"
           cargo mutants \
             --package uffs-security \
+            "${leave_out[@]}" \
             --jobs 4 \
             --no-shuffle
 
@@ -563,7 +568,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cargo-mutants-output-${{ github.run_id }}
+          name: cargo-mutants-output-${{ matrix.platform }}-${{ github.run_id }}
           path: mutants.out/
           retention-days: 30
           if-no-files-found: warn
@@ -611,6 +616,12 @@ jobs:
   #     (security-critical: malformed fixup data could cause buffer
   #     overflows in a less-safe implementation).
   #
+  # Neither only waits for a panic: each asserts what the functions
+  # promise about their result (the three parsers agree with each
+  # other; a fixup accepts only a FILE record and writes nothing but
+  # the last two bytes of a sector).  A failed assertion is a crash to
+  # libfuzzer and fails the job like one.
+  #
   # Why scoped to `uffs-mft` (and not `uffs-security` / others):
   #
   #   `uffs-mft` is the workspace's primary attack surface for
@@ -622,44 +633,37 @@ jobs:
   #   consume already-parsed values (`uffs-core`) or wrap I/O around
   #   `uffs-mft` (`uffs-daemon`, `uffs-cli`).
   #
-  # Why advisory (job allowed to fail without breaking the workflow):
-  #
-  #   The harnesses have been committed since 2026-04-24 but have
-  #   never run.  No corpus seed exists — the first run starts from
-  #   zero coverage and may find immediate crashes (uninitialised
-  #   edge cases that exercise behaviour the existing test suite
-  #   doesn't reach).  Advisory rollout means those crashes surface
-  #   in the weekly summary + artifact upload without blocking the
-  #   workflow conclusion.  Once a corpus baseline is established
-  #   and known crashes are triaged (either fixed or marked as
-  #   expected via `crashes/` filtering), a follow-up PR can
-  #   promote the gate to hard-fail-on-regression.
+  # A hard gate: a crash, a sanitizer report or a build failure in
+  # either target fails the job and the workflow.  It was advisory
+  # while the job had never finished a run (the 60-minute limit ended
+  # every cold week, see `timeout-minutes` below).
   #
   # Why time-budget (not run-count budget):
   #
   #   `cargo fuzz run -- -max_total_time=900` (15 min per target) is
-  #   deterministic about wall-clock cost (30 min for both targets,
-  #   well under the 60-min job timeout).  A run-count budget
+  #   deterministic about wall-clock cost (30 min for both targets;
+  #   the build is its own step, up to about 33 min without a cache,
+  #   and the job's limit is 90).  A run-count budget
   #   (`-runs=N`) would vary wildly depending on how quickly
   #   libfuzzer finds new coverage — fast on day 1 (no corpus), slow
   #   on day 30 (saturated corpus).  Time-budget keeps the Tier 2
   #   wall-clock predictable.
   #
-  # Long-term: persist the corpus across runs via
-  # `actions/cache@<sha>` with a corpus-versioned key, so each
-  # weekly run builds on the last instead of restarting from zero
-  # coverage.  OSS-Fuzz integration is the next tier beyond that
-  # if the project scales there.
+  # Each run starts from the committed corpus, not from the last
+  # run's: a weekly job sits exactly on the 7-day eviction of
+  # `actions/cache`, so a cached corpus would be there some weeks and
+  # gone others.
   #
   # Tier R3-07 of `docs/architecture/code-quality/lint-posture.md`.
   fuzz:
     name: Tier 2 / cargo-fuzz (uffs-mft)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # Advisory in the initial rollout — see header comment.  Promote
-    # to a hard gate via a follow-up PR once a corpus baseline is
-    # established and known crashes are triaged.
-    continue-on-error: true
+    # A cold build of the two targets (sanitizer build of uffs-mft and
+    # Polars) takes about 33 minutes, the two fuzz budgets 30.  The
+    # limit was 60: every cold week the job was ended while it saved
+    # its cache, so the next week was cold again and the whole run
+    # concluded `cancelled`.
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -667,9 +671,9 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         # `cargo-fuzz` requires nightly because `libfuzzer-sys` uses
         # unstable features.  `rust-toolchain.toml` already pins a
-        # known-good nightly; `rustup show` installs the pinned
+        # known-good nightly; `rustup toolchain install` installs the pinned
         # channel + components without overriding it.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -685,16 +689,42 @@ jobs:
           cache-on-failure: 'true'
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-fuzz
 
+      - name: The fuzz lockfile fits the manifests
+        # `crates/uffs-mft/fuzz` is a workspace of its own with a
+        # committed `Cargo.lock`, held to the versions of the root
+        # lock by the `fuzz-lock` gate (scripts/ci/check_fuzz_lock.py).
+        # `cargo fuzz` has no `--locked`, and a lock that does not fit
+        # would be rewritten by the build below without a word: this
+        # job would then fuzz dependency versions nobody vetted.
+        # `--locked` here turns that into a failure.
+        run: >-
+          cargo metadata --locked --format-version 1
+          --manifest-path crates/uffs-mft/fuzz/Cargo.toml > /dev/null
+
+      - name: Build the fuzz targets
+        # Its own step, so the build time is not counted as fuzzing
+        # time and shows on its own line.  `--target` for the reason
+        # given on the run steps below.
+        #
+        # No `+nightly`: the toolchain is the nightly pinned in
+        # `rust-toolchain.toml`, the one every other job builds with.
+        # `+nightly` asked rustup for whatever nightly was newest that
+        # week, so this job alone could break on a compiler nobody
+        # had chosen.
+        run: |
+          cd crates/uffs-mft
+          cargo fuzz build --target x86_64-unknown-linux-gnu
+
       - name: Run cargo-fuzz fuzz_parse_record (15 min budget)
         # `-max_total_time=900` caps each target at 15 min wall-
-        # clock.  Both targets together fit comfortably in the
-        # 60-min job timeout.  No corpus seed yet — the very first
-        # run starts from random bytes and discovers coverage
-        # organically.
+        # clock.  The seed is the committed corpus
+        # (`fuzz/corpus/fuzz_parse_record/`: the input of a crash that
+        # was fixed, and the minimised set a local run built from
+        # it), so the 15 minutes start where that run ended.
         #
         # `--target x86_64-unknown-linux-gnu` is required because
         # cargo-fuzz ≥0.13 defaults to `x86_64-unknown-linux-musl`,
@@ -711,26 +741,32 @@ jobs:
         # not a root fix).  Refs issue #267.
         run: |
           cd crates/uffs-mft
-          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu \
+          cargo fuzz run --target x86_64-unknown-linux-gnu \
             fuzz_parse_record -- -max_total_time=900
 
       - name: Run cargo-fuzz fuzz_apply_fixup (15 min budget)
         # Same shape as above.  `if: always()` so a crash in the
-        # first target still lets the second target run — advisory
-        # rollout values coverage over fail-fast.  `--target` pin
-        # required for the same musl/sanitizer reason as above.
+        # first target still lets the second target run: one weekly
+        # run then reports both.  `--target` pin required for the
+        # same musl/sanitizer reason as above.
+        #
+        # This target needs its committed corpus
+        # (`fuzz/corpus/fuzz_apply_fixup/`).  The part of
+        # `apply_fixup` that writes is reached only by a record of a
+        # sector or more whose sector ends carry the check value, and
+        # from an empty corpus libfuzzer did not build one in 15
+        # minutes: it stayed in the header checks.
         if: always()
         run: |
           cd crates/uffs-mft
-          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu \
+          cargo fuzz run --target x86_64-unknown-linux-gnu \
             fuzz_apply_fixup -- -max_total_time=900
 
       - name: Upload fuzz artifacts (crashes + corpus)
-        # Keep both `crashes/` (any reproducer libfuzzer found) and
-        # `corpus/` (the inputs that built coverage) for 90 days.
-        # `corpus/` is the seed for subsequent runs — once we
-        # promote to a hard gate we'll switch this to
-        # `actions/cache` so each run builds on the last.
+        # Keep both `artifacts/` (any reproducer libfuzzer found) and
+        # `corpus/` (the inputs that built coverage) for 90 days, for
+        # triage.  A reproducer worth keeping is committed to
+        # `fuzz/corpus/<target>/`, which every later run starts from.
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -749,14 +785,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check pipeline success
-        # NOTE: `mutants` is intentionally NOT in this required-set
-        # check.  The mutants job carries `continue-on-error: true`
-        # (advisory initial rollout; see header comment in the job
-        # definition).  Gating the summary on its result would
-        # promote the advisory nature into a hard gate, defeating
-        # the rollout phasing.  Once a baseline of "expected
-        # missed mutations" is recorded in `mutants.out/` and the
-        # gate is promoted via a follow-up PR, add it here.
+        # Every job of the workflow is in this check, `mutants` (both
+        # legs: a matrix job's result is `success` only when every leg
+        # succeeded) and `fuzz` included.  Neither carries
+        # `continue-on-error`, so a missed mutant, a timeout or a
+        # fuzz crash fails the run and reaches
+        # `ci-failure-notify.yml`.
         run: |
           if [[ "${{ needs.file-size-policy.result }}" == "success" && \
                 "${{ needs.coverage.result }}" == "success" && \
@@ -764,7 +798,9 @@ jobs:
                 "${{ needs.udeps.result }}" == "success" && \
                 "${{ needs.hack.result }}" == "success" && \
                 "${{ needs.miri.result }}" == "success" && \
-                "${{ needs.careful.result }}" == "success" ]]; then
+                "${{ needs.careful.result }}" == "success" && \
+                "${{ needs.mutants.result }}" == "success" && \
+                "${{ needs.fuzz.result }}" == "success" ]]; then
             echo "✅ All Tier 2 nightly checks passed!"
           else
             echo "❌ Some Tier 2 nightly checks failed - review above"
@@ -779,24 +815,9 @@ jobs:
         # contains a space (it doesn't on hosted runners today, but
         # quoting is the defensible default).
         #
-        # `cargo-mutants` row uses `${{ needs.mutants.result }}` (an
-        # actual variable, not a hard-coded ✅) so the summary
-        # accurately reflects the advisory job's underlying state —
-        # green when it caught all mutations, red when at least one
-        # was missed (so triage happens against `mutants.out/`).
+        # The step runs only when the check above passed, so every row
+        # is a ✅.
         run: |
-          mutants_status="${{ needs.mutants.result }}"
-          if [[ "$mutants_status" == "success" ]]; then
-            mutants_cell="✅"
-          else
-            mutants_cell="⚠️ ${mutants_status} (advisory)"
-          fi
-          fuzz_status="${{ needs.fuzz.result }}"
-          if [[ "$fuzz_status" == "success" ]]; then
-            fuzz_cell="✅"
-          else
-            fuzz_cell="⚠️ ${fuzz_status} (advisory)"
-          fi
           {
               echo "## ✅ UFFS Tier 2 Nightly CI Passed"
               echo ""
@@ -809,8 +830,8 @@ jobs:
               echo "| cargo-hack feature matrix | ✅ |"
               echo "| Miri | ✅ |"
               echo "| cargo-careful | ✅ |"
-              echo "| cargo-mutants (uffs-security) | ${mutants_cell} |"
-              echo "| cargo-fuzz (uffs-mft) | ${fuzz_cell} |"
+              echo "| cargo-mutants (uffs-security, windows + linux) | ✅ |"
+              echo "| cargo-fuzz (uffs-mft) | ✅ |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ═══════════════════════════════════════════════════════════════════════════
@@ -822,13 +843,9 @@ jobs:
   # false-positive `ci-failure-tier-2` issues for transient HTTP 429
   # / network blips / runner-setup faults.
   #
-  # The advisory-job exemption (mutants + fuzz intentionally omitted
-  # from notification triggers) is preserved indirectly: those two
-  # jobs use `continue-on-error: true`, so when they fail the workflow
-  # run's overall `conclusion` is still `success` — and
-  # `ci-failure-notify.yml` only files an issue on `conclusion ==
-  # 'failure'`.  When either job is promoted to a hard gate (see the
-  # `Check pipeline success` step's comment in the tier-2-summary
-  # job), removing `continue-on-error: true` will automatically wire
-  # it into the notification path.
+  # No job of this workflow is advisory: `mutants` and `fuzz` were
+  # (`continue-on-error: true`, so their failures left the run's
+  # `conclusion` at `success` and never reached the notifier) until
+  # 2026-12-29.  A failure in either now fails the run and is filed
+  # like any other.
   # ═══════════════════════════════════════════════════════════════════════════

@@ -69,71 +69,29 @@ pub fn native_log_dir() -> PathBuf {
     dir
 }
 
-/// macOS: `~/Library/Logs/uffs` (the location Console.app reads).
-///
-/// Falls back to `./logs` if the home directory cannot be determined.
+/// macOS native location (`log_dir/macos.rs`).
 #[cfg(target_os = "macos")]
-fn macos_log_dir() -> PathBuf {
-    dirs_next::home_dir().map_or_else(
-        || PathBuf::from("logs"),
-        |home| home.join("Library").join("Logs").join("uffs"),
-    )
-}
+#[path = "log_dir/macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::macos_log_dir;
 
-/// Windows: `%LOCALAPPDATA%\uffs\logs` (== `dirs_next::data_local_dir`).
-///
-/// Falls back to `./logs` if the local-app-data directory cannot be
-/// determined.
+/// Windows native location (`log_dir/win.rs`).
 #[cfg(target_os = "windows")]
-fn windows_log_dir() -> PathBuf {
-    dirs_next::data_local_dir().map_or_else(
-        || PathBuf::from("logs"),
-        |dir| dir.join("uffs").join("logs"),
-    )
-}
+#[path = "log_dir/win.rs"]
+mod win;
+#[cfg(target_os = "windows")]
+use win::windows_log_dir;
 
-/// Linux / other Unix: `$XDG_STATE_HOME/uffs/logs`, falling back to
-/// `~/.local/state/uffs/logs`.
-///
-/// `dirs_next` has no `state_dir()` helper, so the XDG state home is
-/// resolved by hand per the XDG Base Directory spec: honor
-/// `XDG_STATE_HOME` only when it is an **absolute** path (the spec
-/// requires relative values to be ignored), else `~/.local/state`.
-/// Final fallback is `./logs` if the home directory is also unknown.
+/// Linux / other Unix native location (`log_dir/linux.rs`).
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn linux_log_dir() -> PathBuf {
-    let state_home = xdg_state_home(std::env::var_os("XDG_STATE_HOME"), dirs_next::home_dir());
-    state_home.join("uffs").join("logs")
-}
-
-/// Resolve the XDG state home from a raw `XDG_STATE_HOME` value and the
-/// detected home dir, applying the XDG spec's absolute-path rule.
-///
-/// Honors `xdg_state_home_raw` only when it is an **absolute** path (the
-/// spec requires relative values to be ignored), else `~/.local/state`.
-/// Returns `.` (current dir) only when neither input yields a path — the
-/// caller then lands on `./uffs/logs`, close enough to the documented
-/// `./logs` last-resort fallback for the genuinely-headless case.
-///
-/// Split out as a pure function (no direct `std::env` read) so it is
-/// unit-testable without mutating the process-global environment, which
-/// is `unsafe` under the Rust 2024 edition.
+#[path = "log_dir/linux.rs"]
+mod linux;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn xdg_state_home(
-    xdg_state_home_raw: Option<std::ffi::OsString>,
-    home: Option<PathBuf>,
-) -> PathBuf {
-    if let Some(value) = xdg_state_home_raw {
-        let candidate = PathBuf::from(&value);
-        if candidate.is_absolute() {
-            return candidate;
-        }
-    }
-    home.map_or_else(
-        || PathBuf::from("."),
-        |home_dir| home_dir.join(".local").join("state"),
-    )
-}
+use linux::linux_log_dir;
+// The XDG rule is unit-tested straight from this module's tests.
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
+use linux::xdg_state_home;
 
 #[cfg(test)]
 mod tests;

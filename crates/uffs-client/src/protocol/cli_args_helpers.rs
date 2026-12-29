@@ -122,6 +122,39 @@ pub enum CliArgsError {
     /// file name, not the path.
     #[error("--name-only cannot be used with path patterns containing '\\' or '/'")]
     NameOnlyWithPathPattern,
+    /// A value arrived with the single quotes it was typed in (`';'`,
+    /// `'*.txt'`).  `cmd.exe` does not treat `'` as a quote character, so a
+    /// command copied from a PowerShell or bash example hands the quotes to
+    /// the program: the separator becomes three characters, the pattern
+    /// matches no name.  Refused rather than searched, because the result
+    /// would be wrong without a sign of why.
+    #[error(
+        "{what}: {value} arrived with its quote characters. cmd.exe does not treat ' as a \
+         quote: write the value in double quotes, or run the command in PowerShell. (A name \
+         that itself starts and ends with ' is matched by a regex: \">^'.*'$\")"
+    )]
+    SingleQuoted {
+        /// The flag the value belongs to, or `pattern`.
+        what: String,
+        /// The value as it arrived, quotes included.
+        value: String,
+    },
+}
+
+/// What [`CliArgsError::SingleQuoted`] names a positional argument.
+pub(super) const PATTERN_ARGUMENT: &str = "pattern";
+
+/// `value`, unless it still has the single quotes it was typed in (see
+/// [`CliArgsError::SingleQuoted`]).  A lone `'` is a value: `--quotes "'"`.
+pub(super) fn without_shell_quotes(what: &str, value: String) -> Result<String, CliArgsError> {
+    let quoted = value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'');
+    if quoted {
+        return Err(CliArgsError::SingleQuoted {
+            what: what.to_owned(),
+            value,
+        });
+    }
+    Ok(value)
 }
 
 /// Returns `Some(val)` if `val` is non-empty, otherwise `None`.
@@ -136,9 +169,10 @@ pub(super) fn take_next(
     flag: &str,
     iter: &mut impl Iterator<Item = String>,
 ) -> Result<String, CliArgsError> {
-    iter.next().ok_or_else(|| CliArgsError::MissingValue {
+    let value = iter.next().ok_or_else(|| CliArgsError::MissingValue {
         flag: flag.to_owned(),
-    })
+    })?;
+    without_shell_quotes(flag, value)
 }
 
 /// Handle `--flag=val` or `--flag <val>`.
@@ -147,8 +181,10 @@ pub(super) fn flag_val(
     flag: &str,
     iter: &mut impl Iterator<Item = String>,
 ) -> Result<String, CliArgsError> {
-    cur.strip_prefix(&format!("{flag}="))
-        .map_or_else(|| take_next(flag, iter), |rest| Ok(rest.to_owned()))
+    cur.strip_prefix(&format!("{flag}=")).map_or_else(
+        || take_next(flag, iter),
+        |rest| without_shell_quotes(flag, rest.to_owned()),
+    )
 }
 
 /// Parse comma-separated drive letters.
@@ -218,102 +254,63 @@ pub(super) fn parse_bool(flag: &str, text: &str) -> Result<bool, CliArgsError> {
     }
 }
 
-/// Return `true` when `s` is exactly `*.<alnum+underscore>+` — a pure
-/// extension glob that can be safely promoted to an `ExtensionIndex` lookup.
-///
-/// Examples that return `true`:  `*.dll`, `*.rs`, `*.tar_gz`, `*.7z`, `*.1`.
-///
-/// Examples that return `false` (must stay on the trigram path):
-/// - `*.*`      — rest `*` is not alnum (matches ANY extension).
-/// - `*.d??`    — question-mark not alnum.
-/// - `*.[ch]`   — character class not alnum.
-/// - `*.tar.gz` — dot in rest (multi-segment).
-/// - `*.dll*`   — trailing star not alnum.
-/// - `**/*.dll` — leading doublestar not `*.` prefix.
-/// - `*.`       — empty extension.
-///
-/// Mirrored by `uffs_core::search::backend::is_pure_ext_glob` (the
-/// daemon's belt-and-suspenders safety net at dispatch time).  Keep the
-/// two definitions in sync.
-pub(super) fn is_pure_ext_glob(pattern: &str) -> bool {
-    pattern.strip_prefix("*.").is_some_and(|rest| {
-        !rest.is_empty()
-            && rest
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    })
-}
-
-/// Extract a pure trailing-extension alternation from a regex pattern.
-///
-/// Returns `Some(exts)` when `pattern` matches a narrow shape that is
-/// semantically equivalent to `.*\.(e1|e2|...)$` — i.e. the extensions
-/// can be routed through the `ExtensionIndex` fast path without
-/// changing the result set.  Returns `None` for any more complex shape
-/// so the regex stays on the full-scan path.
-///
-/// All accepted forms **require a trailing `$` anchor**: without it,
-/// `\.jpg` matches `.jpg` anywhere in the name (e.g. `foo.jpg.txt`),
-/// which the ext-index cannot replicate — it matches by the
-/// `extension_id` on the trailing dot-segment only.  Requiring `$`
-/// keeps the rewrite semantically lossless.
-///
-/// Examples that parse:
-/// - `>.*\.(jpg|png|heic)$` → `Some(["jpg", "png", "heic"])`
-/// - `>\.rs$`                → `Some(["rs"])`
-/// - `>^\.(a|b)$`            → `Some(["a", "b"])`
-/// - `>(?i).*\.(DLL|EXE)$`   → `Some(["dll", "exe"])` (lower-cased)
-///
-/// Examples that return `None`:
-/// - `>.*\.jpg`              — missing `$`
-/// - `>.*\.(tar\.gz|zip)$`   — dot inside alternation
-/// - `>.*\.(jp.?)$`          — wildcard inside alternation
-/// - `>C:\\Users\\.*\.dll$`  — literal prefix (must keep path-anchor semantics)
-///
-/// Mirrored by `uffs_core::search::dispatch::extract_extensions_from_regex`
-/// (the daemon's belt-and-suspenders safety net at dispatch time).
-/// Keep the two definitions in sync.
-pub(super) fn extract_extensions_from_regex(pattern: &str) -> Option<Vec<String>> {
-    let mut body = pattern.strip_prefix('>')?;
-    if body.is_empty() {
-        return None;
-    }
-
-    // Strip optional inline case-insensitive flag group.
-    body = body.strip_prefix("(?i)").unwrap_or(body);
-    // Strip optional start-of-string anchor.
-    body = body.strip_prefix('^').unwrap_or(body);
-    // Strip optional `.*` prefix (match-any-prefix).
-    body = body.strip_prefix(".*").unwrap_or(body);
-    // Must start with a literal dot `\.`.
-    body = body.strip_prefix("\\.")?;
-    // Required trailing `$` anchor.
-    body = body.strip_suffix('$')?;
-
-    let exts: Vec<String> = body
-        .strip_prefix('(')
-        .and_then(|rest| rest.strip_suffix(')'))
-        .map_or_else(
-            || vec![body.to_ascii_lowercase()],
-            |group| group.split('|').map(str::to_ascii_lowercase).collect(),
-        );
-
-    exts.iter()
-        .all(|ext| {
-            !ext.is_empty()
-                && ext
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        })
-        .then_some(exts)
-}
-
 // NOTE: the bare-drive-prefix parser used to live here as
 // `parse_bare_drive_prefix`.  It moved to the single canonical
 // `uffs_mft::platform::split_drive_prefix`, shared with the daemon
 // dispatch safety net, so both layers agree on what a leading `X:`
 // means (including the previously-broken `C:`, `C:\`, and
 // `C:\path\…` forms).
+//
+// The extension-pattern recogniser (`extensions_of_name_pattern`) moved the
+// same way, to `uffs_mft::platform::ext_pattern`.
+
+/// The token that ends option parsing: every argument after it is an
+/// operand (the search pattern), even one that begins with `-`.
+pub const END_OF_OPTIONS: &str = "--";
+
+/// Split a search argument vector at the first [`END_OF_OPTIONS`] token.
+///
+/// Returns the options before it and the operands after it (the `--` itself
+/// belongs to neither). Without a `--` every token is in the first slice.
+/// Every reader of a search argument vector — this parser and the CLI's own
+/// pre-scans for `--out`, `--format` and the daemon-spawn flags — reads
+/// options from the first slice only, so a pattern such as `--out` after
+/// `--` is never mistaken for a flag.
+#[must_use]
+pub fn split_end_of_options(args: &[String]) -> (&[String], &[String]) {
+    args.iter()
+        .position(|arg| arg == END_OF_OPTIONS)
+        .map_or((args, &[]), |pos| {
+            let (options, rest) = args.split_at(pos);
+            (options, rest.get(1..).unwrap_or_default())
+        })
+}
+
+/// The separator between alternatives in a name pattern: `*.tmp|*.bak`
+/// matches a name that matches either glob (the name-pattern grammar of
+/// `uffs_core::search::tree::name_matches`, which `--exclude` uses).
+const NAME_PATTERN_ALTERNATIVE: &str = "|";
+
+/// The alternatives an `--exclude` is built from: the user's own pattern and
+/// the `*needle*` glob a `--not-contains` adds. A name is excluded when it
+/// matches **any** of them, so they are joined with the pattern grammar's
+/// [`NAME_PATTERN_ALTERNATIVE`], never another separator.
+#[derive(Default)]
+pub(super) struct ExcludeAlternatives(Vec<String>);
+
+impl ExcludeAlternatives {
+    /// Add one alternative when present.
+    pub(super) fn with(mut self, alternative: Option<String>) -> Self {
+        self.0.extend(alternative);
+        self
+    }
+
+    /// The single pattern the wire carries, or `None` when nothing is
+    /// excluded.
+    pub(super) fn into_pattern(self) -> Option<String> {
+        (!self.0.is_empty()).then(|| self.0.join(NAME_PATTERN_ALTERNATIVE))
+    }
+}
 
 #[cfg(test)]
 mod cli_args_error_tests {

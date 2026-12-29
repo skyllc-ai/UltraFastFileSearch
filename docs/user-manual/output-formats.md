@@ -1,21 +1,18 @@
 # Output Formats
 
-UFFS supports multiple output formats for search results.  CSV is the
-default; JSON and table formats are available for scripting and
-interactive use.
+UFFS can write search results as CSV, as JSON (one object per line), or
+as an aligned table.  Without `--format`, a search shown in a terminal is
+an aligned **table**, and output that is piped, redirected or written
+with `--out` is **CSV**: pretty for eyes, structured for scripts.
 
-> **See also:** [CLI Overview](cli-overview.md) ·
-> [Sorting](sorting.md) · [Getting Started](getting-started.md)
-
----
-
-## 1  Choosing a Format
+## 1. Choosing a Format
 
 ```bash
-uffs '*.txt' --format csv      # Default
+uffs '*.txt' --format csv      # Comma-separated values, for scripts and files
 uffs '*.txt' --format json     # Newline-delimited JSON (NDJSON)
 uffs '*.txt' --format table    # Human-readable aligned table
-uffs '*.txt' --format custom   # Custom separator + quoting
+uffs '*.txt' --format custom   # CSV followed by a per-drive summary
+uffs '*.txt' -f json           # -f is short for --format
 ```
 
 | Format | Flag | Best for |
@@ -23,75 +20,110 @@ uffs '*.txt' --format custom   # Custom separator + quoting
 | CSV | `--format csv` | Piping to scripts, importing into Excel/Polars |
 | JSON | `--format json` | API consumers, jq processing, structured logging |
 | Table | `--format table` | Interactive terminal use, quick inspection |
-| Custom | `--format custom` | Custom separators, TSV, advanced scripting |
+| Custom | `--format custom` | CSV plus the legacy drive-summary footer of the original tool |
 
----
+## 2. CSV Output
 
-## 2  CSV Output (Default)
+Name the columns you want with `--columns` (see §5):
 
 ```bash
-uffs '*.rs' --limit 3
+uffs '*.rs' --columns name,size,modified,path --limit 3
 ```
 
 ```
-Name,Size,Modified,Path
-main.rs,1234,2026-04-01 09:15:32,C:\Projects\uffs\src\main.rs
-lib.rs,567,2026-03-28 14:22:01,C:\Projects\uffs\src\lib.rs
-args.rs,890,2026-04-10 08:00:00,C:\Projects\uffs\src\args.rs
+"Name","Size","Last Written","Path"
+
+"main.rs",1234,2026-04-01 09:15:32,"C:\Projects\uffs\src\main.rs"
+"lib.rs",567,2026-03-28 14:22:01,"C:\Projects\uffs\src\lib.rs"
+"args.rs",890,2026-04-10 08:00:00,"C:\Projects\uffs\src\args.rs"
 ```
+
+What to expect:
+
+- The header row holds each column's display name in quotes (the
+  `modified` column is headed "Last Written"), and a **blank line**
+  follows it.
+- Text columns (`name`, `path`, `path_only`, `type`, `extension`,
+  `name_hex`) are quoted; numbers, dates and 0/1 flags are not.
+- Sizes are in bytes.  Dates are `YYYY-MM-DD HH:MM:SS` in your local time
+  zone (see `--tz-offset` below).
 
 ### Customising CSV
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--sep <CHAR>` | `,` | Column separator |
-| `--quotes <CHAR>` | `"` | Quote character for strings |
-| `--header <BOOL>` | `true` | Include header row (`--header false` to suppress) |
+| `--quotes <CHAR>` | `"` | Quote character for text columns |
+| `--header <BOOL>` | `true` | Include the header row: `true`/`false`, `yes`/`no` or `1`/`0` (lowercase) |
 | `--pos <STR>` | `1` | Representation for true/active boolean attrs |
 | `--neg <STR>` | `0` | Representation for false/inactive boolean attrs |
+| `--tz-offset <HOURS>` | local offset | Write dates at this offset from UTC, e.g. `--tz-offset 0` for UTC |
+
+`--sep` also takes these names (in any case): `TAB`, `SPACE`, `NEWLINE`,
+`RETURN`, `DOUBLE` (`"`), `SINGLE` (`'`) and `NULL`.  Any other value is
+used as it is, so a separator may be more than one character.
 
 ```bash
 # Tab-separated, no header
-uffs '*.log' --sep $'\t' --header false
+uffs '*.log' --columns name,size,path --sep TAB --header false
 
-# Semicolon separator, single quotes
-uffs '*.csv' --sep ';' --quotes "'"
+# Semicolon separator, single quotes around text
+uffs '*.csv' --columns name,path --sep ";" --quotes "'"
 
 # Boolean attributes as yes/no
-uffs '*' --attr hidden --pos yes --neg no --columns Name,Hidden,Path
+uffs '*' --attr hidden --pos yes --neg no --columns name,hidden,path
 ```
 
----
+Write `--sep ";"` with double quotes: they work in PowerShell, `cmd.exe`
+and bash alike.  In `cmd.exe`, `--sep ';'` hands UFFS all three
+characters, which it refuses (see
+[Quoting](cli-overview.md#quoting)).
 
-## 3  JSON Output (NDJSON)
+## 3. JSON Output (NDJSON)
 
 Each result is a JSON object on its own line (Newline-Delimited JSON).
+JSON always carries the same fixed set of keys; `--columns` does not
+apply to it.
 
 ```bash
-uffs '*.rs' --format json --limit 2
+uffs '*.rs' --format json --limit 1
 ```
 
 ```json
-{"Name":"main.rs","Size":1234,"Modified":"2026-04-01 09:15:32","Path":"C:\\Projects\\uffs\\src\\main.rs"}
-{"Name":"lib.rs","Size":567,"Modified":"2026-03-28 14:22:01","Path":"C:\\Projects\\uffs\\src\\lib.rs"}
+{"accessed":134195349320000000,"allocated":4096,"created":134190000000000000,"descendants":0,"drive":"C","file_reference":281474976712345,"flags":32,"is_directory":false,"malformed":false,"malformed_path":false,"modified":134195349320000000,"name":"main.rs","path":"C:\\Projects\\uffs\\src\\main.rs","size":1234,"tree_allocated":4096,"treesize":1234}
 ```
+
+| Key | Meaning |
+|-----|---------|
+| `drive` | Drive letter, e.g. `"C"` |
+| `path`, `name` | Full path and file name |
+| `size`, `allocated` | Logical size and size on disk, in bytes |
+| `is_directory` | `true` for directories |
+| `modified`, `created`, `accessed` | Raw NTFS timestamps (integers, see below) |
+| `flags` | Raw NTFS attribute bits (e.g. `32` = archive) |
+| `descendants`, `treesize`, `tree_allocated` | Tree metrics ([Concepts](concepts.md)) |
+| `malformed`, `malformed_path` | Ill-formed name flags ([Filters §14a](filters.md#14a-malformed-name-filters-forensic)) |
+| `name_hex` | Present only for an ill-formed name: its true bytes as hex |
+| `file_reference` | NTFS file reference number (`0` when not available) |
+
+The timestamps are Windows FILETIME values: 100-nanosecond intervals
+since 1 January 1601 UTC.  In jq, `(.modified / 10000000 - 11644473600) |
+todate` turns one into a readable UTC date.
 
 ### Usage with jq
 
 ```bash
 # Extract just the paths
-uffs '*.rs' --format json | jq -r '.Path'
+uffs '*.rs' --format json | jq -r '.path'
 
 # Sum total size
-uffs '*.rs' --format json --files-only | jq -s 'map(.Size) | add'
+uffs '*.rs' --format json --files-only | jq -s 'map(.size) | add'
 
 # Filter in jq (when UFFS filters aren't enough)
-uffs '*.log' --format json | jq 'select(.Size > 1000000)'
+uffs '*.log' --format json | jq 'select(.size > 1000000)'
 ```
 
----
-
-## 4  Table Output
+## 4. Table Output
 
 Columns are aligned for terminal readability.
 
@@ -99,56 +131,73 @@ Columns are aligned for terminal readability.
 uffs '*.rs' --format table --limit 3
 ```
 
----
+The table always shows the same four columns: **Name**, **Size** (in
+readable units such as `1.20 MB`), **Modified** (local time) and **Path**.
+It ignores `--columns`, `--sep`, `--quotes` and `--header`; use CSV or
+JSON when you need other columns.
 
-## 5  Column Selection
+## 5. Column Selection
 
-By default, UFFS outputs all columns.  Use `--columns` to select a
-subset:
+Use `--columns` to choose the columns of CSV output, as a comma-separated
+list (names are not case-sensitive):
 
 ```bash
 # Only name, size, and path
-uffs '*.pdf' --columns Name,Size,Path
+uffs '*.pdf' --columns name,size,path
 
-# All columns (default)
+# Every standard column
 uffs '*.pdf' --columns all
 ```
+
+Without `--columns`, CSV carries every standard column (the `all` set
+below), wherever it goes.  In scripts, name the columns you need so a
+future column does not shift yours.
+
+**`all`** is: `path`, `name`, `path_only`, `size`, `size_on_disk`,
+`created`, `modified`, `accessed`, `descendants`, the attribute flags
+below (except `temporary` and `virtual`), `attributes`, `treesize`,
+`tree_allocated`, `bulkiness`, `type`, `extension`, `name_length`,
+`path_length`.
+
+**Opt-in columns**, only when you name them: `drive`, `attribute_value`,
+`temporary`, `virtual`, `malformed`, `malformed_path`, `name_hex`.
+
+**`parity`** (or the `--parity-compat` flag) gives the 25-column layout of
+the original C++ tool, including its conventions for directory rows.
 
 ### NTFS Boolean Attribute Columns
 
 These columns output `1`/`0` (or the value set by `--pos`/`--neg`):
 
-`hidden`, `system`, `archive`, `readonly`, `compressed`, `encrypted`,
-`sparse`, `reparse`, `offline`, `notindexed`, `temporary`, `virtual`,
-`pinned`, `unpinned`, `integrity`, `noscrub`, `directory_flag`,
-`device`, `normal`.
+`hidden`, `system`, `archive`, `read_only` (or `readonly`), `compressed`,
+`encrypted`, `sparse`, `reparse`, `offline`, `not_indexed` (or
+`notindexed`), `temporary`, `virtual`, `pinned`, `unpinned`, `integrity`,
+`no_scrub` (or `noscrub`), `directory_flag`, `recall_on_open`,
+`recall_on_data_access`.
 
 ```bash
 # Show just name, size, and which attributes are set
-uffs '*' --columns Name,Size,Hidden,System,Compressed,Encrypted --limit 10
+uffs '*' --columns name,size,hidden,system,compressed,encrypted --limit 10
 ```
 
----
+## 6. Output to File
 
-## 6  Output to File
-
-Use `--out` to write results to a file instead of stdout:
+Use `--out` to write results to a file instead of stdout.  The daemon
+writes the file itself, and always as **CSV**, whatever `--format` says:
 
 ```bash
 # Write CSV to file
 uffs '*.dll' --out dll_inventory.csv
 
-# Write JSON to file
-uffs '*.log' --format json --out logs.json
+# JSON to a file: redirect stdout instead of using --out
+uffs '*.log' --format json > logs.json
 
 # Pipe to other tools (works with stdout, not --out)
-uffs '*.rs' --format json | jq '.Path' | sort
-uffs '*.dll' --columns Path --header false | wc -l
+uffs '*.rs' --format json | jq -r '.path' | sort
+uffs '*.dll' --columns path --header false | wc -l
 ```
 
----
-
-## 7  Scripting Patterns
+## 7. Scripting Patterns
 
 ### Count files by extension
 
@@ -164,21 +213,35 @@ uffs '*' --files-only --columns all --out full_inventory.csv
 
 ### Feed paths to another tool
 
-```bash
-# List all matching paths (no header, path only)
-uffs '*.bak' --columns Path --header false | xargs rm -v
+In CSV, paths are quoted.  For bare paths, one per line, take them from
+JSON:
 
-# On Windows (PowerShell)
-uffs '*.tmp' --columns Path --header false | ForEach-Object { Remove-Item $_ }
+```bash
+# List all matching paths, one per line
+uffs '*.bak' --files-only --format json | jq -r '.path'
+
+# On Windows (PowerShell): delete matching files
+uffs '*.tmp' --files-only --format json |
+  ForEach-Object { ($_ | ConvertFrom-Json).path } |
+  Remove-Item
 ```
 
-### JSON processing pipeline
+### Top extensions
 
 ```bash
-# Find top 10 extensions by total size
+# Server-side: the top 50 extensions by count and size
+uffs '*' --files-only --agg by_extension
+
+# Client-side with jq: count files by extension
 uffs '*' --format json --files-only | \
-  jq -r '.Ext' | sort | uniq -c | sort -rn | head -10
+  jq -r '.name | split(".") | last' | sort | uniq -c | sort -rn | head -10
 ```
 
 > For server-side aggregation (faster than client-side jq pipelines),
 > see [Aggregation](aggregation.md).
+
+## See also
+
+- [CLI Overview](cli-overview.md): every flag and command at a glance
+- [Sorting](sorting.md): sort columns and multi-tier sorts
+- [Getting Started](getting-started.md): your first search and everyday recipes

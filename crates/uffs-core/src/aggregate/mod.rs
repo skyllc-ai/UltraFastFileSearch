@@ -91,12 +91,41 @@ pub struct AggregateFilter {
     /// Extension name strings (lowercase, no dot).  Resolved to per-drive
     /// `u16` IDs before scanning via `DriveCompactIndex::resolve_ext_ids`.
     pub extensions: Vec<String>,
+    /// Whole names that pass the extension filter beside `extensions`
+    /// (`.gitignore` for `*.gitignore`); see
+    /// [`crate::search::filters::SearchFilters::dot_names`].
+    pub dot_names: Vec<String>,
     /// If `Some(true)` only directories; `Some(false)` only files.
     pub directory_only: Option<bool>,
     /// Minimum file size (inclusive).
     pub min_size: Option<u64>,
     /// Maximum file size (inclusive).
     pub max_size: Option<u64>,
+}
+
+/// What [`AggregateFilter::extensions`] and [`AggregateFilter::dot_names`]
+/// resolve to on one drive.
+struct DriveExtMatch {
+    /// The drive's ids for the requested extensions.
+    ext_ids: Vec<u16>,
+    /// The drive's records named one of the dot-names, ascending.
+    dot_records: Vec<u32>,
+}
+
+impl DriveExtMatch {
+    /// Whether nothing on the drive passes the extension filter.
+    const fn is_empty(&self) -> bool {
+        self.ext_ids.is_empty() && self.dot_records.is_empty()
+    }
+
+    /// Whether record `idx` passes the extension filter.  A dot-name has no
+    /// extension, so only a record without one is looked up by index.
+    fn admits(&self, idx: usize, record: &CompactRecord) -> bool {
+        if record.extension_id != 0 {
+            return self.ext_ids.contains(&record.extension_id);
+        }
+        u32::try_from(idx).is_ok_and(|idx32| self.dot_records.binary_search(&idx32).is_ok())
+    }
 }
 
 impl AggregateFilter {
@@ -109,9 +138,9 @@ impl AggregateFilter {
             && self.max_size.is_none()
     }
 
-    /// O(1) per-record check using pre-resolved extension IDs.
+    /// O(1) per-record check using the drive's resolved extension filter.
     #[inline]
-    fn matches(&self, record: &CompactRecord, resolved_ext_ids: &[u16]) -> bool {
+    fn matches(&self, idx: usize, record: &CompactRecord, drive_ext: &DriveExtMatch) -> bool {
         // Directory / file filter.
         if let Some(dirs_only) = self.directory_only
             && record.is_directory() != dirs_only
@@ -119,12 +148,10 @@ impl AggregateFilter {
             return false;
         }
         // Extension filter (fast path via pre-resolved IDs). A requested
-        // filter that resolved to no IDs on this drive matches NOTHING —
+        // filter that resolved to nothing on this drive matches NOTHING —
         // never "no filter" (the drive loop also short-circuits that case;
         // this guard keeps the predicate safe for any future caller).
-        if !self.extensions.is_empty()
-            && (resolved_ext_ids.is_empty() || !resolved_ext_ids.contains(&record.extension_id))
-        {
+        if !self.extensions.is_empty() && !drive_ext.admits(idx, record) {
             return false;
         }
         // Size bounds.
@@ -480,14 +507,17 @@ pub fn run_aggregate_with_filters(
             let mut scanned: u64 = 0;
             let mut matched: u64 = 0;
             // Resolve extension names → per-drive u16 IDs (< 1µs).
-            let resolved_ext_ids = drive.resolve_ext_ids(&filter.extensions);
+            let drive_ext = DriveExtMatch {
+                ext_ids: drive.resolve_ext_ids(&filter.extensions),
+                dot_records: drive.records_named(&filter.dot_names),
+            };
             // An extension filter that resolves to NO interned IDs on this
             // drive can match nothing — `*.dll --count` on a drive with zero
             // `.dll` files must contribute 0, not fall through to an
             // unfiltered scan. (An empty resolution previously read as "no
             // extension filter", counting every record on the drive — found
             // live by the bench suite's count-vs-file-sink cross-check.)
-            if !filter.extensions.is_empty() && resolved_ext_ids.is_empty() {
+            if !filter.extensions.is_empty() && drive_ext.is_empty() {
                 return (local, 0, 0);
             }
 
@@ -509,7 +539,7 @@ pub fn run_aggregate_with_filters(
 
                 // Record-level filter (O(1) — extension ID + directory flag +
                 // size).
-                if !filter.matches(record, &resolved_ext_ids) {
+                if !filter.matches(idx, record, &drive_ext) {
                     continue;
                 }
 

@@ -116,15 +116,14 @@ pub(crate) fn row_passes_filters(
         // `SearchFilters::matches_record` — a dotless name (e.g. the
         // directory `dbt`) must not match `--ext dbt`.
         let ext = extract_extension_after_dot(row.name());
-        if ext.is_empty() {
-            return false;
-        }
-        let normalized_ext = lowercase_into(ext, fold_buf);
-        if !filters
-            .extensions
-            .iter()
-            .any(|allowed| extension_matches_filter(allowed, normalized_ext))
-        {
+        let allowed_extension = !ext.is_empty() && {
+            let normalized_ext = lowercase_into(ext, fold_buf);
+            filters
+                .extensions
+                .iter()
+                .any(|allowed| extension_matches_filter(allowed, normalized_ext))
+        };
+        if !allowed_extension && !filters.is_dot_name(row.name(), *fold) {
             return false;
         }
     }
@@ -274,4 +273,18 @@ fn apply_derived_filters(row: &DisplayRow, filters: &SearchFilters) -> bool {
         }
     }
     true
+}
+
+/// Fold an exclude glob the way each name is folded before it is matched.
+///
+/// Both use `$UpCase`, the NTFS case table, so they always meet in one case.
+/// Every writer of [`super::SearchFilters::exclude_lower`] goes through
+/// here: an ASCII-lowercased pattern never matched an upper-folded name, so
+/// `--exclude` dropped nothing that had a letter in it.
+#[must_use]
+pub fn fold_exclude_pattern(pattern: &str) -> String {
+    let mut buf = Vec::with_capacity(pattern.len());
+    uffs_text::case_fold::CaseFold::default_table()
+        .fold_into(pattern, &mut buf)
+        .to_owned()
 }

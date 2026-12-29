@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2025-2026 SKY, LLC.
+#
+# Homebrew Publish — update the tap's formula on every release.
+#
+# Mirrors winget-publish.yml: `workflow_dispatch` only, never
+# `on: release` (a release published with the default `GITHUB_TOKEN`
+# emits no `release` event).  It is dispatched once the GitHub Release
+# is PUBLISHED: by release.yml's `submit-brew` job, or, when the
+# LANE_CODESIGN variable is on, by `just release-sign-macos` after the
+# signed macOS files replaced the draft's (the formula's SHA-256 must be
+# the one of the archive users download).  It is also the manual
+# re-submit entry point for a release whose dispatch failed.
+#
+# It renders packaging/homebrew/uffs.rb with the release's asset URLs
+# and SHA-256s (scripts/release/render_formula.sh), runs Homebrew's own
+# checks on the result, and pushes it to the tap repository.
+#
+# ── Dormant until switched on ────────────────────────────────────────
+# Nothing here runs until the repository variable `LANE_BREW` is `true`
+# (docs/release-signing-and-homebrew.md).
+#
+# ── Required configuration ───────────────────────────────────────────
+# `HOMEBREW_TAP_TOKEN` (secret) — a fine-grained Personal Access Token
+#   with `Contents: Read and write` on the ONE tap repository.  The
+#   default `GITHUB_TOKEN` cannot push to another repository.
+# `HOMEBREW_TAP` (variable, optional) — the tap repository as
+#   `owner/name`; default `<owner>/homebrew-uffs`, which users tap as
+#   `<owner>/uffs`.
+
+name: 🍺 Homebrew Publish
+
+run-name: 🍺 Homebrew ${{ inputs.release-tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: 'Git tag to publish to the Homebrew tap (e.g. v0.6.48)'
+        required: true
+        type: string
+
+# Serialise per tag so a re-run and the original never push the same
+# formula at once.
+concurrency:
+  group: brew-publish-${{ inputs.release-tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Update the tap formula
+    # ubuntu-22.04, not -latest: the step below calls the Homebrew the
+    # image carries by its path, which a new image may move.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    # Never run from forks — only the canonical repo holds the tap token.
+    if: vars.LANE_BREW == 'true' && github.repository_owner == 'skyllc-ai'
+    steps:
+      # LANE_BREW=true without the token is a half-enabled lane: fail
+      # with the fix instead of skipping the tap update quietly.
+      - name: Check HOMEBREW_TAP_TOKEN is configured
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ inputs.release-tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "::error title=HOMEBREW_TAP_TOKEN missing::LANE_BREW is on but the HOMEBREW_TAP_TOKEN secret is not set - set it (docs/release-signing-and-homebrew.md), then re-run this workflow for ${TAG}."
+            exit 1
+          fi
+
+      - name: Checkout UFFS (for the formula template and its renderer)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Render the formula from the published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release-tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The tag becomes part of the URLs written into the formula.
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=Not a release tag::'${TAG}' is not vX.Y.Z"
+            exit 1
+          fi
+          # Only a published release: a draft's assets are not what users
+          # will download (with LANE_CODESIGN on, the macOS archive is
+          # replaced by the signed one before the release is published).
+          draft="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)"
+          if [[ "$draft" != "false" ]]; then
+            echo "::error title=Release not published::${TAG} is a draft - publish it first (just release-sign-macos ${TAG}), which dispatches this workflow."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "$TAG" --repo "$REPO" --dir "$RUNNER_TEMP/assets" \
+            --pattern uffs-macos-arm64.zip --pattern uffs-linux-x64.zip
+          bash scripts/release/render_formula.sh packaging/homebrew/uffs.rb \
+            "https://github.com/${REPO}/releases/download/${TAG}" \
+            "$RUNNER_TEMP/assets/uffs-macos-arm64.zip" \
+            "$RUNNER_TEMP/assets/uffs-linux-x64.zip" \
+            "$RUNNER_TEMP/uffs.rb"
+
+      # The runner image carries Homebrew; a formula its checks refuse is
+      # not pushed to the tap.  Checked as a formula of a tap: a loose
+      # .rb file is held to Homebrew's rules for its own Ruby (sigils,
+      # frozen string literals), which do not apply to formulas.
+      # `readall` loads it as every system and processor Homebrew knows,
+      # so a formula that cannot even be read on an Intel Mac (one
+      # without a URL there) never reaches the tap.
+      - name: Homebrew's own checks of the formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew tap-new --no-git local/uffs-check
+          brew trust local/uffs-check
+          cp "$RUNNER_TEMP/uffs.rb" "$(brew --repository)/Library/Taps/local/homebrew-uffs-check/Formula/uffs.rb"
+          brew style --formula local/uffs-check/uffs
+          brew audit --strict --online --formula local/uffs-check/uffs
+          brew readall --os=all --arch=all local/uffs-check
+
+      - name: Push the formula to the tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP: ${{ vars.HOMEBREW_TAP || format('{0}/homebrew-uffs', github.repository_owner) }}
+          TAG: ${{ inputs.release-tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${TAP}.git" "$RUNNER_TEMP/tap"
+          mkdir -p "$RUNNER_TEMP/tap/Formula"
+          cp "$RUNNER_TEMP/uffs.rb" "$RUNNER_TEMP/tap/Formula/uffs.rb"
+          cd "$RUNNER_TEMP/tap"
+          git config user.name  "uffs-homebrew-bot"
+          git config user.email "50460704+githubrobbi@users.noreply.github.com"
+          git add Formula/uffs.rb
+          # An unchanged formula (a re-run for the same tag) is the one
+          # case with nothing to commit; any other commit failure fails.
+          if git diff --cached --quiet; then
+            echo "formula unchanged"
+            exit 0
+          fi
+          git commit -m "uffs ${TAG}"
+          git push origin HEAD
+          echo "✅ ${TAP}: Formula/uffs.rb updated for ${TAG}" >> "$GITHUB_STEP_SUMMARY"

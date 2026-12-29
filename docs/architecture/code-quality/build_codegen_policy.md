@@ -18,7 +18,7 @@ generates*, *which* `macro_rules!` declarations the workspace allows,
 *every* environment variable the workspace reads.
 
 For the per-crate strategy that produced the current posture, see
-[`../../dev/architecture/code_clean/phase_9_build_scripts_macros_codegen_implementation_plan.md`](../../dev/architecture/code_clean/phase_9_build_scripts_macros_codegen_implementation_plan.md)
+`../../dev/architecture/code_clean/phase_9_build_scripts_macros_codegen_implementation_plan.md`
 *(local-only — internal plan)*.
 
 ---
@@ -237,7 +237,6 @@ shapes: `env::var(LITERAL)`, `env::var_os(LITERAL)`, `env!(LITERAL)` /
 | `PATH` | `string` | (system) | OS / shell | `crates/uffs-daemon/src/main.rs` + 7 other sites | Executable search path; read for cross-tool discovery.  STANDARD class. |
 | `SHELL` | `path` | (Unix: `/bin/sh`) | Unix shell login | `scripts/dev/build-local.rs` | Unix-only.  STANDARD class. |
 | `TEMP` | `path` | (Windows: `%USERPROFILE%\AppData\Local\Temp`) | Windows OS | `scripts/dev/daemon-readiness.rs` + 5 other sites | Windows-preferred temp path.  STANDARD class. |
-| `USERNAME` | `string` | (Windows: current user) | Windows OS | `crates/uffs-security/src/fs.rs` | Used for SID-hash derivation per `daemon_socket_path` flow.  STANDARD class. |
 | `USERPROFILE` | `path` | (Windows: user home) | Windows OS | `scripts/dev/daemon-readiness.rs` + 20 other sites | Windows-only.  STANDARD class. |
 | `XDG_CACHE_HOME` | `path` | (XDG: `$HOME/.cache`) | Unix shell / desktop env | `scripts/dev/daemon-readiness.rs` + 1 other | XDG Base Directory spec; Linux/macOS.  STANDARD class. |
 | `XDG_DATA_HOME` | `path` | (XDG: `$HOME/.local/share`) | Unix shell / desktop env | `scripts/dev/mcp-readiness.rs` | XDG Base Directory spec.  STANDARD class. |
@@ -259,7 +258,7 @@ shapes: `env::var(LITERAL)`, `env::var_os(LITERAL)`, `env!(LITERAL)` /
 |---|---|---|---|---|---|
 | `UFFS_API_LOG` | `path` | (none) | CI harness | `scripts/windows/api-validation.rs` | API-validation harness log path.  INTERNAL class (dev/CI only). |
 | `UFFS_CACHE_PROFILE` | `bool` (`env::var_os(…).is_some()` — *any* value enables) | `false` (unset) | dev / `scripts/dev/tier-load-compare.rs` | `crates/uffs-core/src/compact_cache.rs` + 7 other sites across `uffs-core` + `uffs-mft` | Emits per-phase cache I/O timings to stderr (`[CACHE_PROFILE]` prefix).  INTERNAL class (dev / benchmark only). |
-| `UFFS_DEV` | `bool` | `false` | dev / user shell | `crates/uffs-security/src/keystore.rs` | Enables dev-mode keystore relaxation (no DPAPI binding).  INTERNAL class. |
+| `UFFS_DEV` | `bool` | `false` | dev / user shell | `crates/uffs-security/src/keystore/macos.rs` | macOS only: the cache key is a file (`key.bin`) instead of a Keychain item, so a rebuilt binary does not prompt.  Ignored on Windows (DPAPI) and Linux (always a file).  INTERNAL class. |
 | `UFFS_ELEVATE` | `string` (`auto` / `never` / `always` / `prefer`) | `auto` | operator / user shell | `crates/uffs-cli/src/main.rs` + 1 other | Elevation policy override per `ElevationPolicy::from_env`.  INTERNAL class. |
 | `UFFS_EXTRA_ARGS` | `string` | (none) | CI harness | `scripts/windows/cross-tool-benchmark.rs` | Extra CLI args appended in the cross-tool benchmark harness.  INTERNAL class (dev/CI only). |
 | `UFFS_HOT_TO_WARM_IDLE_SECS` | `int` (seconds) | `60` | operator / benchmark harness | `crates/uffs-daemon/src/cache/policy.rs:135,180` (read via `HOT_TO_WARM_IDLE_ENV` const indirection) | Cache tier `Hot → Warm` transition timer override.  INTERNAL class. |

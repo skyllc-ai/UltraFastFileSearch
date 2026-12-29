@@ -71,16 +71,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Override `.cargo/config.toml`'s `rustc-wrapper = "sccache"` setting.
-  # sccache is a developer-machine convenience (`cargo install sccache`);
-  # GitHub-hosted runners don't have it pre-installed, so every `cargo`
-  # invocation — including `cargo vet`'s internal `cargo metadata` —
-  # fails immediately with `could not execute process sccache …` and
-  # exit code 255.  An empty `RUSTC_WRAPPER` defeats the wrapper
-  # without touching `.cargo/config.toml` (which would hurt local dev
-  # UX).  Same override `pr-fast.yml`, `release.yml`, `tier-2.yml`,
-  # and `preview-artifacts.yml` carry for the same reason.
-  RUSTC_WRAPPER: ""
 
 jobs:
   refresh-imports:
@@ -92,7 +82,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -103,7 +93,7 @@ jobs:
           prefix-key: "vet-refresh"
 
       - name: Install cargo-vet
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-vet
 

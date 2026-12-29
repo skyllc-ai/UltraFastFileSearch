@@ -48,6 +48,40 @@ pub(crate) fn backup(binary: &Path) -> Result<PathBuf> {
     Ok(bak)
 }
 
+/// Where a rolled-back image waits for its removal (same directory ⇒ same
+/// volume ⇒ atomic rename).
+fn discard_path(binary: &Path) -> PathBuf {
+    let mut name = binary.as_os_str().to_os_string();
+    name.push(".discard");
+    PathBuf::from(name)
+}
+
+/// Take the image at `binary` away, freeing its name.
+///
+/// Renamed aside first, not deleted in place: recovery may itself run from the
+/// image it rolls back, and Windows renames a running `.exe` but does not
+/// delete it. An image still in use keeps its `.discard` name until
+/// [`sweep_stale_backups`] reclaims it on a later launch.
+///
+/// # Errors
+///
+/// Propagates a rename failure.
+fn discard(binary: &Path) -> Result<()> {
+    if !binary.exists() {
+        return Ok(());
+    }
+    let aside = discard_path(binary);
+    std::fs::rename(binary, &aside)
+        .with_context(|| format!("moving {} aside", binary.display()))?;
+    reclaim(&aside);
+    Ok(())
+}
+
+/// Delete `path` unless it is still in use; `true` once it is gone.
+fn reclaim(path: &Path) -> bool {
+    std::fs::remove_file(path).is_ok()
+}
+
 /// Move a staged new image into place at `target` (atomic rename). The
 /// caller must have [`backup`]'d `target` first.
 ///
@@ -75,6 +109,9 @@ pub(crate) fn swap_in(staged: &Path, target: &Path) -> Result<()> {
 /// §19.7). A `.bak` with **no** live sibling is left untouched: that is a
 /// mid-rollback state owned by recovery, never a stray to reclaim here.
 ///
+/// A `.discard` image ([`restore`] and [`remove_added`] leave one when it was
+/// still in use) is always reclaimable.
+///
 /// Best-effort: a still-locked `.bak` (the prior process not yet exited)
 /// is skipped silently and reclaimed on a later launch. Returns the count
 /// removed. The caller must only invoke this when **no** update is
@@ -85,17 +122,19 @@ pub(crate) fn sweep_stale_backups(dir: &Path) -> usize {
     };
     let mut removed = 0_usize;
     for entry in entries.flatten() {
-        let bak = entry.path();
-        if bak.extension().is_none_or(|ext| ext != "bak") {
-            continue;
-        }
-        // The live sibling is the path with `.bak` stripped.
-        let live = bak.with_extension("");
-        if live.exists() && std::fs::remove_file(&bak).is_ok() {
+        let leftover = entry.path();
+        if is_stale(&leftover) && reclaim(&leftover) {
             removed = removed.saturating_add(1);
         }
     }
     removed
+}
+
+/// Whether `path` is a leftover of a finished run: a `.discard` image, or a
+/// `.bak` whose live sibling (the path with `.bak` stripped) exists.
+pub(crate) fn is_stale(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext == "discard" || (ext == "bak" && path.with_extension("").exists()))
 }
 
 /// Restore `binary` from its `.bak` (rollback). Idempotent: a no-op if no
@@ -109,11 +148,8 @@ pub(crate) fn restore(binary: &Path) -> Result<()> {
     if !bak.exists() {
         return Ok(());
     }
-    // Remove a half-swapped new image first so the restore rename can land.
-    if binary.exists() {
-        std::fs::remove_file(binary)
-            .with_context(|| format!("clearing {} before restore", binary.display()))?;
-    }
+    // Move a half-swapped new image away first so the restore rename can land.
+    discard(binary)?;
     std::fs::rename(&bak, binary)
         .with_context(|| format!("restoring {} → {}", bak.display(), binary.display()))
 }
@@ -173,13 +209,9 @@ pub(crate) fn backup_and_swap(staged: &Path, target: &Path) -> Result<Option<Pat
 ///
 /// # Errors
 ///
-/// The file exists but cannot be removed.
+/// The file exists but cannot be moved away.
 pub(crate) fn remove_added(target: &Path) -> Result<()> {
-    if target.exists() {
-        std::fs::remove_file(target)
-            .with_context(|| format!("removing added binary {}", target.display()))?;
-    }
-    Ok(())
+    discard(target)
 }
 
 #[cfg(test)]
@@ -187,8 +219,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        backup, backup_and_swap, backup_path, prune_backup, remove_added, restore, swap_in,
-        sweep_stale_backups,
+        backup, backup_and_swap, backup_path, discard_path, prune_backup, remove_added, restore,
+        swap_in, sweep_stale_backups,
     };
 
     fn scratch(tag: &str) -> PathBuf {
@@ -327,6 +359,50 @@ mod tests {
             orphan_bak.exists(),
             "a .bak with no live sibling is rollback state — must be spared"
         );
+    }
+
+    #[test]
+    fn sweep_reclaims_a_discarded_image() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let discarded = discard_path(&dir.path().join("uffs-update.exe"));
+        write(&discarded, "ROLLED-BACK");
+        assert_eq!(sweep_stale_backups(dir.path()), 1);
+        assert!(!discarded.exists());
+    }
+
+    #[test]
+    fn a_running_image_can_be_rolled_back() {
+        // Recovery runs from the very image it has to roll back when the
+        // interrupted update had already replaced `uffs-update`.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join(crate::orchestrate::exe_name("uffs-update"));
+        std::fs::copy(std::env::current_exe().expect("self"), &target).expect("copy");
+        write(&backup_path(&target), "OLD");
+        let mut running = std::process::Command::new(&target)
+            .args(["--exact", "apply::tests::stays_running_for_its_parent"])
+            .env(STAY_RUNNING, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("run the image");
+        let outcome = restore(&target);
+        drop(running.stdin.take()); // end of input: the child exits
+        running.wait().expect("reap");
+        outcome.expect("roll a running image back");
+        assert_eq!(read(&target), "OLD");
+        sweep_stale_backups(dir.path());
+        assert!(!discard_path(&target).exists(), "reclaimed after its exit");
+    }
+
+    /// Set for the child process of [`a_running_image_can_be_rolled_back`].
+    const STAY_RUNNING: &str = "UFFS_UPDATE_TEST_STAY_RUNNING";
+
+    #[test]
+    fn stays_running_for_its_parent() {
+        if std::env::var_os(STAY_RUNNING).is_some() {
+            let mut input = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).expect("stdin");
+        }
     }
 
     #[test]

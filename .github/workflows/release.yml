@@ -1,5 +1,22 @@
 # SPDX-FileCopyright (c) 2025-2026 SKY, LLC.
 # SPDX-License-Identifier: MPL-2.0
+#
+# ── Two repository variables change what this workflow does ──────────
+# Both are unset by default, and unset is off: every `vars.X == 'true'`
+# below is then false and the workflow runs as it did before either
+# existed (docs/release-signing-and-homebrew.md).
+#
+# `LANE_CODESIGN` — two stages.  This workflow builds, attests and
+#   uploads everything as before, but leaves the release a DRAFT and
+#   dispatches no package manager.  On the owner's Mac,
+#   `just release-sign-macos vX.Y.Z` then verifies the draft, signs the
+#   macOS binaries with the Developer ID in that Mac's keychain, has
+#   Apple notarize them, replaces the macOS assets and the two checksum
+#   lists, publishes the release and dispatches the package managers.
+#   No Apple certificate, key or credential is ever stored in this
+#   repository or its secrets.
+# `LANE_BREW` — the `submit-brew` job dispatches brew-publish.yml, which
+#   updates the Homebrew tap's formula for the release.
 
 name: 🚀 UFFS Release Pipeline
 
@@ -58,15 +75,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Override `.cargo/config.toml`'s `rustc-wrapper = "sccache"` setting.
-  # sccache is a developer-machine convenience (`cargo install sccache`);
-  # GitHub-hosted runners don't have it pre-installed, so every `cargo`
-  # invocation fails immediately with `could not execute process sccache …`
-  # (see fork test run #24777036796 where all three build targets hit
-  # exit code 101 on this).  An empty `RUSTC_WRAPPER` disables the wrapper
-  # without touching config.toml (which would hurt local dev UX).
-  # `pr-fast.yml` carries the same override for the same reason.
-  RUSTC_WRAPPER: ""
   # NOTE: no workflow-level RUSTFLAGS here.  Each matrix row carries its own
   # `rustflags` field so every target gets a stable CPU baseline appropriate
   # for its ISA — never `target-cpu=native`, because a release binary built
@@ -254,7 +262,11 @@ jobs:
           # action-gh-release's REST path; a colliding tag would be
           # silently treated as "already created" and the build would
           # publish over the existing one.
-          if git tag -l | grep -q "^${TAG}$"; then
+          # Asked of git by name, not by piping the whole list into
+          # `grep -q`: under `pipefail` grep leaves at the first match, git
+          # dies of SIGPIPE, the pipeline is "false" and the guard lets an
+          # existing tag through.
+          if [[ -n "$(git tag -l "${TAG}")" ]]; then
             echo "::error title=Tag ${TAG} already exists::A git tag for ${TAG} already exists.  Bump the version in Cargo.toml + CHANGELOG.md and re-dispatch."
             exit 1
           fi
@@ -394,9 +406,9 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         shell: bash
         run: |
-          # `rustup show` reads `rust-toolchain.toml` and installs the
+          # `rustup toolchain install` reads `rust-toolchain.toml` and installs the
           # exact channel + components pinned there.
-          rustup show
+          rustup toolchain install --no-self-update
 
           # Defensive: on `macos-latest` runner images the
           # `~/.cargo/bin/cargo` proxy is occasionally a stale symlink
@@ -577,10 +589,15 @@ jobs:
           # Re-stamping the ad-hoc signature with `codesign --force
           # --sign -` recomputes the CodeDirectory over the post-strip
           # bytes so the in-memory hash matches the on-disk file again.
-          # We deliberately stay ad-hoc: we don't have an Apple Developer
-          # ID; the resulting binaries are still unnotarized and users
-          # see the standard "open anyway" Gatekeeper prompt on first
-          # launch.  But they no longer get killed at exec time.
+          # This workflow deliberately stays ad-hoc: no Apple certificate
+          # or key is ever given to this repository.  The binaries it
+          # uploads are therefore unnotarized, and users of a release
+          # published as built see the standard "open anyway" Gatekeeper
+          # prompt on first launch.  But they no longer get killed at
+          # exec time.  With the LANE_CODESIGN variable on, the release
+          # stays a draft until `just release-sign-macos` replaces these
+          # signatures with the Developer ID's on the owner's Mac
+          # (scripts/release/sign_macos.sh).
           #
           # Gated on `apple-darwin` so Windows / Linux artifact paths
           # stay untouched.
@@ -612,7 +629,8 @@ jobs:
                      target/${{ matrix.target }}/release/uffsmcp.exe \
                      target/${{ matrix.target }}/release/uffs-mft.exe \
                      target/${{ matrix.target }}/release/uffs-broker.exe \
-                     target/${{ matrix.target }}/release/uffs-update.exe; do
+                     target/${{ matrix.target }}/release/uffs-update.exe \
+                     target/${{ matrix.target }}/release/uffs-watchdog.exe; do
             if [[ -f "$bin" ]]; then
               ls -lh "$bin"
             fi
@@ -623,10 +641,12 @@ jobs:
       # release. Scan the freshly-built binaries here so the risk surfaces NOW,
       # in the release summary, pointing at the remediation. EARLY WARNING ONLY:
       # a clean result does NOT guarantee winget passes (its cloud/ML validation
-      # uses fresh defs this runner may lack), and a hit never fails the release.
+      # uses fresh defs this runner may lack), and a hit never fails the release:
+      # the script reports a hit and ends with `exit 0` of its own.  Without
+      # that line the step would end with MpCmdRun's exit code for the last
+      # binary scanned (2 for a hit), which is how pwsh steps conclude.
       - name: Defender false-positive early warning
         if: contains(matrix.target, 'windows')
-        continue-on-error: true
         shell: pwsh
         run: |
           $mp = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
@@ -658,6 +678,7 @@ jobs:
             "::notice::Defender early-warning scan clean (defs $sig). Note: winget cloud/ML validation may still differ."
             "### 🛡️ Defender early-warning scan: clean (defs ``$sig``)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           }
+          exit 0
 
       - name: Package binaries
         shell: bash
@@ -669,9 +690,11 @@ jobs:
           # shipped; they live in uffs-diag and stay workspace-only.
           # uffs-update (the self-update helper) ships on every platform so
           # `uffs --update` has its sibling; uffs-broker is a Windows-only
-          # service, so its raw binary ships on Windows only.
+          # service and uffs-watchdog the Windows-only supervisor that
+          # `uffs --daemon resident on` arms, so their raw binaries ship on
+          # Windows only.
           if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            for binary in uffs.exe uffsd.exe uffsmcp.exe uffs-mft.exe uffs-broker.exe uffs-update.exe; do
+            for binary in uffs.exe uffsd.exe uffsmcp.exe uffs-mft.exe uffs-broker.exe uffs-update.exe uffs-watchdog.exe; do
               if [[ -f "target/${{ matrix.target }}/release/$binary" ]]; then
                 cp "target/${{ matrix.target }}/release/$binary" release-artifacts/
               fi
@@ -707,6 +730,9 @@ jobs:
           # bundle it as the zero-friction front door (`uffs-tui`) so a new
           # user can launch a UI on their own data without touching the CLI.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # `true` only when the repository variable is: the macOS archives
+          # are then packed reproducibly (see "ZIP the bundle" below).
+          CODESIGN: ${{ vars.LANE_CODESIGN }}
         run: |
           set -euo pipefail
           echo "🎁 Staging release bundles (min / normal / full) for ${{ matrix.target }}..."
@@ -779,6 +805,15 @@ jobs:
               fi
             done
 
+            # Watchdog — every Windows tier.  `uffs --daemon resident on`
+            # arms it from beside `uffs.exe`; without it residency on
+            # Windows has no supervisor (the Run key fires once at login).
+            # launchd / systemd supervise the daemon on macOS / Linux, so it
+            # stays out of those bundles.
+            if [[ "$OS" == "windows-latest" && -f "${BINDIR}/uffs-watchdog${EXT}" ]]; then
+              cp "${BINDIR}/uffs-watchdog${EXT}" "$stage/"
+            fi
+
             # Broker service — Windows normal/full tiers only.  The CLI's
             # elevation help advertises `uffs-broker --install` as the
             # "one-time setup, no future UAC" path; the 2026-06-12 fresh-VM
@@ -826,7 +861,7 @@ jobs:
                     "${BINDIR}/uffs" "$stage/UFFS.app"
                   ;;
                 *-linux-*)
-                  cp -r assets/brand/icons/hicolor   "$stage/assets/"
+                  cp -R assets/brand/icons/hicolor   "$stage/assets/"
                   cp assets/brand/uffs-hero-1024.png "$stage/assets/"
                   mkdir -p "$stage/packaging/linux"
                   cp packaging/linux/install.sh      "$stage/packaging/linux/"
@@ -841,9 +876,21 @@ jobs:
             # `zip` on macOS/Linux.  `cd release-staging` first so the
             # archive's root entry is `${zipbase}/`, not
             # `release-staging/${zipbase}/` (fixes #92).
+            #
+            # LANE_CODESIGN on, macOS: packed by pack_zip.sh, which writes
+            # the same bytes from the same files on any Mac.  `just
+            # release-sign-macos` packs these archives again after signing
+            # their binaries, and first proves that it reproduces this
+            # one from its unchanged files; `zip -r` (entry order as the
+            # file system lists them, the times of this run) cannot be
+            # reproduced.  The entries' time is the built commit's.
             if [[ "$OS" == "windows-latest" ]]; then
               (cd release-staging && \
                7z a -tzip "../release-artifacts/${zipbase}.zip" "${zipbase}" > /dev/null)
+            elif [[ "$CODESIGN" == "true" && "$TRIPLE" == *-apple-* ]]; then
+              local epoch
+              epoch="$(git log -1 --format=%ct)"
+              bash scripts/release/pack_zip.sh "$stage" "release-artifacts/${zipbase}.zip" "$epoch"
             else
               (cd release-staging && \
                zip -rq "../release-artifacts/${zipbase}.zip" "${zipbase}")
@@ -875,13 +922,78 @@ jobs:
           retention-days: 30
 
   # ═══════════════════════════════════════════════════════════════════════════
+  # Phase 2b: The user manual as one PDF
+  # ═══════════════════════════════════════════════════════════════════════════
+  #
+  # `docs/user-manual/` joined into one document and printed
+  # (`scripts/docs/build_manual.py`, the same script `just manual-pdf` runs
+  # on a workstation).  A published release is immutable here, so the PDF
+  # cannot be added afterwards: it is built beside the binaries and goes
+  # through the same checksum and attestation steps as every other asset.
+  #
+  # macOS because md2html prints through Chrome, which the macOS image
+  # ships in /Applications, where md2html looks first.  The script needs
+  # no Python package and runs on the image's own python3.
+  build-manual:
+    name: 📖 Build the PDF manual
+    runs-on: macos-latest
+    needs: release-preparation
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # md2html (https://github.com/githubrobbi/md2html) renders the page
+      # and drives Chrome's print.  The release binary is pinned by its
+      # SHA-256: to move to a newer md2html, change both lines together
+      # (`shasum -a 256 md2html-macos-arm64` of the new release's asset).
+      MD2HTML_VERSION: v0.8.10
+      MD2HTML_SHA256: acfa00e6904a3772c755e1b23ad24a08d0c42f0e3e9ac7baada79bff4ed2a1c8
+      RELEASE_TAG: ${{ needs.release-preparation.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
+
+      - name: Install md2html (pinned by checksum)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/md2html"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$RUNNER_TEMP/md2html/md2html" \
+            "https://github.com/githubrobbi/md2html/releases/download/${MD2HTML_VERSION}/md2html-macos-arm64"
+          echo "${MD2HTML_SHA256}  $RUNNER_TEMP/md2html/md2html" | shasum -a 256 --check
+          chmod +x "$RUNNER_TEMP/md2html/md2html"
+          echo "$RUNNER_TEMP/md2html" >> "$GITHUB_PATH"
+
+      - name: Build the manual
+        shell: bash
+        run: |
+          set -euo pipefail
+          md2html --version
+          python3 -B scripts/docs/build_manual.py --self-test \
+            --out dist/manual --pdf --ref "$RELEASE_TAG"
+          mkdir -p manual-artifact
+          cp "dist/manual/UFFS-User-Manual-${RELEASE_TAG}.pdf" manual-artifact/
+          ls -la manual-artifact/
+
+      - name: Upload the manual
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uffs-manual
+          path: manual-artifact/
+          if-no-files-found: error
+          retention-days: 30
+
+  # ═══════════════════════════════════════════════════════════════════════════
   # Phase 3: Create GitHub Release
   # ═══════════════════════════════════════════════════════════════════════════
 
   create-github-release:
     name: 📦 Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [release-preparation, build-release-binaries]
+    needs: [release-preparation, build-release-binaries, build-manual]
     timeout-minutes: 15
     # Explicit per-job permissions matrix.  Documents the intent at the
     # point of use rather than relying on inheritance from the workflow-
@@ -944,8 +1056,9 @@ jobs:
               if [[ -f "$file" && "$file" != *"checksums.txt" ]]; then
                 filename=$(basename "$file")
                 # ZIP bundles keep their original name (the platform
-                # suffix is already baked into matrix.artifact-name).
-                if [[ "$filename" == *.zip ]]; then
+                # suffix is already baked into matrix.artifact-name), and
+                # so does the manual (`UFFS-User-Manual-<tag>.pdf`).
+                if [[ "$filename" == *.zip || "$filename" == *.pdf ]]; then
                   cp "$file" "final-release/$filename"
                   continue
                 fi
@@ -988,15 +1101,15 @@ jobs:
       #
       #      and prove the SBOM came from this exact workflow run.
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-cyclonedx
 
       - name: Install pinned nightly (needed by cargo-cyclonedx to read workspace)
         # cargo-cyclonedx shells out to `cargo metadata`, which requires
         # the workspace's pinned toolchain to be resolvable (rust-toolchain.toml).
-        # `rustup show` installs & activates it in one step.
-        run: rustup show
+        # `rustup toolchain install` installs & activates it in one step.
+        run: rustup toolchain install --no-self-update
 
       - name: Generate CycloneDX SBOMs for every workspace crate
         shell: bash
@@ -1038,14 +1151,18 @@ jobs:
       - name: Finalize CHECKSUMS.txt (covers binaries, ZIP bundles, and SBOMs)
         shell: bash
         run: |
-          cd final-release
           # Regenerate AFTER SBOMs are placed so the manifest is complete.
           # The SLSA attestation runs next and covers every file in this
           # directory, so there is no window where CHECKSUMS.txt is stale
-          # relative to what ships.  `./*` guards against future filenames
-          # that could be parsed as options by sha256sum (SC2035).
-          sha256sum ./* > CHECKSUMS.txt
-
+          # relative to what ships.
+          #
+          # scripts/release/checksums.sh writes both lists, the bytes
+          # `sha256sum ./* > CHECKSUMS.txt; cp CHECKSUMS.txt SHA256SUMS`
+          # wrote here before it: one `<sha256>  ./<name>` line per file,
+          # in byte order of the names.  It is a script so that `just
+          # release-sign-macos` writes the lists again with the same code
+          # after it signed the macOS files (scripts/release/sign_macos.sh).
+          #
           # SHA256SUMS — the conventionally-named manifest the self-update
           # helper (`uffs-update acquire`) fetches by exact name.  It lists
           # every raw per-binary asset by its platform-suffixed name (e.g.
@@ -1054,8 +1171,9 @@ jobs:
           # source: identical sha256sum format, and the verifier matches by
           # basename so the extra zip/SBOM lines are harmless.  Generated
           # here (before the attestation step) so it is covered by SLSA.
-          cp CHECKSUMS.txt SHA256SUMS
+          bash scripts/release/checksums.sh final-release
 
+          cd final-release
           echo "📦 Final release assets (SBOMs + checksums + SHA256SUMS included):"
           ls -la
 
@@ -1122,7 +1240,8 @@ jobs:
             `uffs-windows-x64-full.zip`.
           - Raw binaries: `uffs-windows-x64.exe`, `uffsd-windows-x64.exe`,
             `uffsmcp-windows-x64.exe`, `uffs-mft-windows-x64.exe`,
-            `uffs-broker-windows-x64.exe`, `uffs-update-windows-x64.exe`.
+            `uffs-broker-windows-x64.exe`, `uffs-update-windows-x64.exe`,
+            `uffs-watchdog-windows-x64.exe`.
 
           ### 🍏 macOS Apple Silicon — offline MFT analysis
           - **`uffs-macos-arm64.zip`** — recommended (normal tier): raw
@@ -1131,7 +1250,8 @@ jobs:
             Also: `uffs-macos-arm64-min.zip`, `uffs-macos-arm64-full.zip`.
           - Raw binaries: `uffs-macos-arm64`, `uffsd-macos-arm64`,
             `uffsmcp-macos-arm64`, `uffs-mft-macos-arm64`, `uffs-update-macos-arm64`.
-          - Intel Macs: run the arm64 build under Rosetta 2.
+          - Intel Macs: no prebuilt binary; build from source (the
+            Installation chapter of the manual has the steps).
 
           ### 🐧 Linux x86_64 — offline MFT analysis
           - **`uffs-linux-x64.zip`** — recommended (normal tier): binaries
@@ -1142,6 +1262,11 @@ jobs:
           - Raw binaries: `uffs-linux-x64`, `uffsd-linux-x64`,
             `uffsmcp-linux-x64`, `uffs-mft-linux-x64`, `uffs-update-linux-x64`.
           - Use with `--mft-file` to analyse captured MFT snapshots on servers, forensics VMs, or in Docker.
+
+          ### 📖 User manual
+          - **`UFFS-User-Manual-${{ needs.release-preparation.outputs.tag }}.pdf`**:
+            every chapter of the [user manual](https://github.com/${{ github.repository }}/blob/${{ needs.release-preparation.outputs.tag }}/docs/user-manual/README.md)
+            in one PDF, for reading offline.
 
           ## 🔐 Verification
 
@@ -1198,6 +1323,17 @@ jobs:
 
           **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ needs.release-preparation.outputs.version }}
           EOF
+
+      # LANE_CODESIGN on: the macOS files of the published release will be
+      # signed and notarized, so the notes must not say that Gatekeeper
+      # warns about an unsigned bundle, nor that the macOS files verify
+      # against the attestation (a signature changes the bytes).  A step
+      # of its own, skipped with the lane off, so the notes written above
+      # are then exactly the ones this workflow always wrote.
+      - name: Describe the macOS signature in the release notes
+        if: vars.LANE_CODESIGN == 'true'
+        shell: bash
+        run: python3 -B scripts/release/notes_signed_macos.py release-notes.md
 
       # ── Pin the tag to the built commit, THEN release the tag ──
       #
@@ -1292,13 +1428,17 @@ jobs:
         # No `target_commitish`: the tag was just created at the built
         # commit by the step above, so the release simply references the
         # existing tag — sidestepping the commit-SHA-target 403 entirely.
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ needs.release-preparation.outputs.tag }}
           name: ${{ needs.release-preparation.outputs.release-name }}
           body_path: release-notes.md
           files: final-release/*
-          draft: false
+          # A draft only when LANE_CODESIGN is on (the expression is
+          # `false` when the variable is unset): `just release-sign-macos`
+          # replaces the macOS assets with the signed ones and publishes.
+          # A draft can still be changed; a published release is immutable.
+          draft: ${{ vars.LANE_CODESIGN == 'true' }}
           prerelease: false
           generate_release_notes: true
         env:
@@ -1329,6 +1469,22 @@ jobs:
             echo "- [📋 Full Changelog](https://github.com/${{ github.repository }}/commits/${{ needs.release-preparation.outputs.version }})"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Say that the draft waits for the macOS signature
+        if: vars.LANE_CODESIGN == 'true'
+        shell: bash
+        env:
+          TAG: ${{ needs.release-preparation.outputs.tag }}
+        run: |
+          {
+            echo ""
+            echo "### ✍️ A draft, waiting for the macOS signature"
+            echo "LANE_CODESIGN is on: ${TAG} is a **draft** and no package manager was dispatched."
+            echo "On the owner's Mac, sign and notarize its macOS binaries, publish it and dispatch them with:"
+            echo '```'
+            echo "just release-sign-macos ${TAG}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # ═══════════════════════════════════════════════════════════════════════════
   # WinGet submission — dispatch winget-publish.yml after the release lands
   # ═══════════════════════════════════════════════════════════════════════════
@@ -1340,16 +1496,21 @@ jobs:
   # workflow via `gh workflow run` (workflow_dispatch) IS a permitted
   # GITHUB_TOKEN action, so this is the robust path.
   #
-  # Non-blocking: `continue-on-error: true` plus the job being outside every
-  # other job's `needs:` graph means a winget hiccup (rate limit, token
-  # rotation, microsoft/winget-pkgs outage) can never fail or roll back an
-  # otherwise-successful release.
+  # No other job needs this one and the release is published before it
+  # starts, so a winget hiccup (rate limit, token rotation, a
+  # microsoft/winget-pkgs outage) cannot undo the release.  It does fail the
+  # run, so that `ci-failure-notify.yml` reports a submission that did not
+  # happen; a manual dispatch of `winget-publish.yml` with the tag repeats
+  # it.
   submit-winget:
     name: 📦 Submit to WinGet
     runs-on: ubuntu-latest
     needs: [release-preparation, create-github-release]
-    if: github.repository_owner == 'skyllc-ai'
-    continue-on-error: true
+    # Not with LANE_CODESIGN on: the release is then still a draft, and
+    # `just release-sign-macos` dispatches this workflow once it has
+    # published it.  (`vars.LANE_CODESIGN != 'true'` is true when the
+    # variable is unset.)
+    if: github.repository_owner == 'skyllc-ai' && vars.LANE_CODESIGN != 'true'
     permissions:
       actions: write # required to dispatch winget-publish.yml via the API
     timeout-minutes: 5
@@ -1375,6 +1536,42 @@ jobs:
           echo "✅ winget-publish.yml dispatched for ${RELEASE_TAG} on ${default_branch} (runs independently; check the Actions tab)."
 
   # ═══════════════════════════════════════════════════════════════════════════
+  # Homebrew submission — dispatch brew-publish.yml after the release lands
+  # ═══════════════════════════════════════════════════════════════════════════
+  #
+  # Off until the LANE_BREW repository variable is `true`.  Dispatched as
+  # winget-publish.yml is, and for the same reason.  No job needs this
+  # one, so a failed dispatch cannot undo the release, which is published
+  # by then; it shows as a failed job, and brew-publish.yml can be
+  # dispatched by hand for the tag.  Not with LANE_CODESIGN on: the
+  # formula holds the SHA-256 of the macOS archive, which `just
+  # release-sign-macos` replaces with the signed one before it publishes
+  # the release and dispatches this.
+  submit-brew:
+    name: 🍺 Submit to Homebrew
+    runs-on: ubuntu-latest
+    needs: [release-preparation, create-github-release]
+    if: github.repository_owner == 'skyllc-ai' && vars.LANE_BREW == 'true' && vars.LANE_CODESIGN != 'true'
+    permissions:
+      actions: write # required to dispatch brew-publish.yml via the API
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch brew-publish workflow for the release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.release-preparation.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          default_branch="$(gh repo view "${GH_REPO}" --json defaultBranchRef -q .defaultBranchRef.name)"
+          echo "Dispatching brew-publish.yml for ${RELEASE_TAG}"
+          gh workflow run brew-publish.yml \
+            --ref "${default_branch}" \
+            -f "release-tag=${RELEASE_TAG}"
+          echo "✅ brew-publish.yml dispatched for ${RELEASE_TAG} on ${default_branch} (runs independently; check the Actions tab)."
+
+  # ═══════════════════════════════════════════════════════════════════════════
   # Publish crates.io — dispatch release-plz.yml's OIDC crates-io-publish job
   # ═══════════════════════════════════════════════════════════════════════════
   #
@@ -1389,8 +1586,9 @@ jobs:
     name: 📦 Publish crates.io (OIDC)
     runs-on: ubuntu-latest
     needs: [release-preparation, create-github-release]
-    if: github.repository_owner == 'skyllc-ai'
-    continue-on-error: true
+    # Not with LANE_CODESIGN on, as submit-winget: crates.io is published
+    # once the release is, by `just release-sign-macos`.
+    if: github.repository_owner == 'skyllc-ai' && vars.LANE_CODESIGN != 'true'
     permissions:
       actions: write # required to dispatch release-plz.yml via the API
     timeout-minutes: 5
@@ -1417,7 +1615,7 @@ jobs:
   notify-failure:
     name: 🔔 Notify on Failure
     runs-on: ubuntu-latest
-    needs: [release-preparation, build-release-binaries, create-github-release]
+    needs: [release-preparation, build-release-binaries, build-manual, create-github-release]
     if: failure()
     permissions:
       issues: write

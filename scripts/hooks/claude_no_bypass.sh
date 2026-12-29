@@ -31,7 +31,7 @@ print(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
 # Match only actual invocations: `git ... --no-verify` / `git -c core.hooksPath`
 # on one line, or a continuation line starting with the flag.  Plain prose
 # mentions of the flag (PR bodies, docs) must not trip the guard.
-if printf '%s' "$command" | grep -qE -- 'git[^|;&]*--no-verify|git[^|;&]*-c[[:space:]]*core\.hooksPath|^[[:space:]]*--no-verify'; then
+if grep -qE -- 'git[^|;&]*--no-verify|git[^|;&]*-c[[:space:]]*core\.hooksPath|^[[:space:]]*--no-verify' <<< "$command"; then
   {
     echo "BLOCKED: gate-bypass flag detected (--no-verify or core.hooksPath override)."
     echo "The quality gates in scripts/hooks/ must run on every commit and push."

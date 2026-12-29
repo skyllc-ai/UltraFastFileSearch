@@ -150,13 +150,15 @@ where
     // backup + swap each (or, for a missing core binary, *add* it)
     for (root, stem, target) in &plan {
         let staged = staged_dir.join(exe_name(stem));
+        // A target that does not exist is a completeness add. Record it before
+        // the image lands, so that a crash right after still leaves a journal
+        // whose rollback deletes the image instead of hunting a `.bak`.
+        if !target.exists() {
+            journal.set_binary_added(root, stem);
+            journal.save()?;
+        }
         match apply::backup_and_swap(&staged, target) {
-            // `None` ⇒ the target did not exist: a completeness add. Record it
-            // so rollback deletes the placed image instead of hunting a `.bak`.
-            Ok(backup) => {
-                if backup.is_none() {
-                    journal.set_binary_added(root, stem);
-                }
+            Ok(_) => {
                 journal.set_binary_status(root, stem, BinaryStatus::Swapped);
                 journal.save()?;
             }

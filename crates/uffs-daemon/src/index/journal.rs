@@ -232,13 +232,17 @@ impl IndexManager {
             return BodyApplyOutcome::Failed;
         };
 
+        // Shared with the patch task, so a batch that loses a demote race
+        // can still tell the parked shard which names it carried.
+        let batch: Arc<[FileChange]> = changes.into();
         let (new_body, stats) = match self
-            .run_surgical_patch_task(&shard, letter, reason, changes)
+            .run_surgical_patch_task(&shard, letter, reason, Arc::clone(&batch))
             .await
         {
             PatchTaskOutcome::Applied(body, stats) => (body, stats),
             PatchTaskOutcome::ShardNotWarm => {
                 log_save_shard_demoted(letter, reason, change_count);
+                self.note_unapplied_changes(letter, &batch).await;
                 return BodyApplyOutcome::Failed;
             }
             PatchTaskOutcome::TaskAborted => return BodyApplyOutcome::Failed,
@@ -250,10 +254,28 @@ impl IndexManager {
             .apply_journal_body(letter, reason, Arc::clone(&new_body))
             .await
         {
+            // The shard demoted while the patch ran: the bloom it parked
+            // with was taken from the body before this batch.
+            self.note_unapplied_changes(letter, &batch).await;
             return BodyApplyOutcome::Failed;
         }
 
         BodyApplyOutcome::Applied(new_body)
+    }
+
+    /// Tell `letter`'s shard about changes that could not be applied because
+    /// it has no body.  The next promote replays them from the journal; until
+    /// then a parked shard's bloom knows nothing of them, so the shard keeps
+    /// their names for its skip decision
+    /// ([`crate::cache::shard::ShardEntry::parked_decision`]).
+    pub(crate) async fn note_unapplied_changes(
+        &self,
+        letter: uffs_mft::platform::DriveLetter,
+        changes: &[FileChange],
+    ) {
+        if let Some(shard) = self.snapshot_shard_for_letter(letter).await {
+            shard.note_late_changes(changes);
+        }
     }
 
     /// Whether `letter` is registered with a body in memory (Warm or Hot),
@@ -293,7 +315,7 @@ impl IndexManager {
         shard: &Arc<crate::cache::shard::ShardEntry>,
         letter: uffs_mft::platform::DriveLetter,
         reason: &str,
-        changes: Vec<FileChange>,
+        changes: Arc<[FileChange]>,
     ) -> PatchTaskOutcome {
         let background_io = Arc::clone(&self.background_io);
         let shard_for_patch = Arc::clone(shard);

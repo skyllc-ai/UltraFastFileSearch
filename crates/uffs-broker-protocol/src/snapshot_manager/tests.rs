@@ -36,10 +36,10 @@ fn sample_create_result() -> CreateSnapshotLeaseResult {
 #[test]
 fn create_snapshot_lease_round_trips() {
     let request = sample_create_request();
-    let wrapped = SnapshotManagerRequest::Create(request.clone());
+    let wrapped = SnapshotManagerRequest::Create(Box::new(request.clone()));
     let bytes = wrapped.encode();
     let decoded = SnapshotManagerRequest::decode(&bytes).unwrap();
-    assert_eq!(decoded, SnapshotManagerRequest::Create(request));
+    assert_eq!(decoded, SnapshotManagerRequest::Create(Box::new(request)));
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn snapshot_manager_error_code_round_trips_all_variants() {
 fn create_snapshot_lease_rejects_oversized_requested_root() {
     let mut request = sample_create_request();
     request.requested_root = vec![0_u8; (super::MAX_PATH_BYTES + 2) as usize];
-    let wrapped = SnapshotManagerRequest::Create(request);
+    let wrapped = SnapshotManagerRequest::Create(Box::new(request));
     let bytes = wrapped.encode();
     let err = SnapshotManagerRequest::decode(&bytes).unwrap_err();
     assert!(matches!(

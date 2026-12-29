@@ -23,8 +23,8 @@ use super::snapshot;
 ///
 /// # Errors
 ///
-/// Fails if the helper cannot be located or the apply exits non-zero (in
-/// which case the helper has already rolled back + restored services).
+/// Fails if the helper cannot be located or the apply exits non-zero (the
+/// helper then printed why, and whether a recovery is still needed).
 pub(crate) fn spawn(snapshot_path: &Path, verbose: bool) -> Result<()> {
     let helper = find_helper()?;
     let stage = snapshot::update_dir().join("stage");
@@ -42,7 +42,7 @@ pub(crate) fn spawn(snapshot_path: &Path, verbose: bool) -> Result<()> {
         .with_context(|| format!("spawning {}", helper.display()))?;
     if !status.success() {
         bail!(
-            "uffs-update apply failed (exit {:?}) — the helper rolled back + restored services",
+            "uffs-update apply failed (exit {:?}); its message above says what state it left",
             status.code()
         );
     }

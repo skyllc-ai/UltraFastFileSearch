@@ -297,17 +297,8 @@ on:
 permissions: {}
 
 env:
-  # sccache is configured for local dev via .cargo/config.toml
-  # (`rustc-wrapper = "sccache"`); the GitHub-hosted runners don't
-  # have it installed, so release-plz's internal `cargo package`
-  # invocation dies with "could not execute process `sccache ...`
-  # (never executed)".  An empty RUSTC_WRAPPER defeats the config
-  # value without touching .cargo/config.toml (which would hurt
-  # local dev UX).  Mirrors the same guard in pr-fast.yml.
-  RUSTC_WRAPPER: ""
   # Match local policy (.cargo/config.toml sets `incremental = false`)
-  # so green-locally ↔ green-in-CI, and so sccache's CARGO_INCREMENTAL
-  # refusal can't resurface here.
+  # so green-locally ↔ green-in-CI.
   CARGO_INCREMENTAL: 0
 
 jobs:
@@ -357,10 +348,10 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         # release-plz internally invokes `cargo package` in worktrees
         # checked out to past tags, so the toolchain must match what
-        # the rest of CI uses.  `rustup show` reads
+        # the rest of CI uses.  `rustup toolchain install` reads
         # `rust-toolchain.toml` and installs the exact channel +
         # components pinned there.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -375,7 +366,7 @@ jobs:
         # Pinned to the commit SHA of its release tag (named in the comment)
         # for supply-chain hygiene.  Bump alongside other action pins
         # via the standard Dependabot or manual-refresh process.
-        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release-pr
           config: release-plz.toml
@@ -418,7 +409,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -431,7 +422,7 @@ jobs:
         # job runs on every push but only does work when the PR
         # actually merged.
         id: release-plz
-        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release
           config: release-plz.toml
@@ -527,9 +518,9 @@ jobs:
         # nightly: `cargo publish` verifies by building the package, and
         # a nightly the release was never built with can fail on a new
         # lint or regression (the canary's job, not the publish's).
-        # `rustup show` reads `rust-toolchain.toml` and installs exactly
+        # `rustup toolchain install` reads `rust-toolchain.toml` and installs exactly
         # that channel, like every other job in this workflow.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

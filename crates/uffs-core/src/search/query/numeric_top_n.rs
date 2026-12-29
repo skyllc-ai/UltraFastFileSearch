@@ -4,6 +4,7 @@
 //! Internal numeric top-N collection and sort helpers.
 
 use alloc::collections::BinaryHeap;
+use core::ops::ControlFlow;
 
 use rayon::prelude::*;
 
@@ -164,48 +165,14 @@ fn heap_entry_for(
     }
 }
 
-/// Returns `true` if `rec` passes the two cheap per-candidate
-/// predicates `is_ext_only()` admits (`hide_system`, `hide_ads`) plus
-/// the `filter_mode` / `name_len` pre-checks.
+/// Ext-index fast-path scan: push every record the extension filter
+/// admits into `state`.
 ///
-/// Extracted so the ext-fast-path scan loop stays flat instead of
-/// nesting four `if` / `continue` pairs that push clippy's
-/// `cognitive_complexity` count above threshold.  All four checks
-/// must run before `push` so filtered records never enter the heap.
-#[inline]
-fn ext_candidate_passes(
-    rec: &CompactRecord,
-    names: &[u8],
-    filters: &SearchFilters,
-    filter_mode: FilterMode,
-) -> bool {
-    if rec.name_len == 0 {
-        return false;
-    }
-    if matches!(filter_mode, FilterMode::FilesOnly) && rec.is_directory() {
-        return false;
-    }
-    if filters.hide_system && rec.is_system_metafile(names) {
-        return false;
-    }
-    if filters.hide_ads {
-        let name = rec.name(names);
-        if memchr::memchr(b':', name.as_bytes()).is_some() {
-            return false;
-        }
-    }
-    true
-}
-
-/// Ext-index fast-path scan: iterate `drive.ext_index` for each
-/// requested extension and push survivors into `state`.
-///
-/// The CSR `ext_index` bucket narrows the candidate set from `O(N)`
-/// (all records on the drive) to `O(K)` (matches of the requested
-/// extension).  Preconditions enforced by the caller:
+/// The extension buckets and the dot-name list narrow the candidate set
+/// from `O(N)` (all records on the drive) to `O(K)` (matches of the
+/// requested extension).  Preconditions enforced by the caller:
 ///   * `filters.is_ext_only()` holds.
-///   * `filters.resolved_ext_ids` is non-empty (otherwise use the short-circuit
-///     branch).
+///   * `filters.has_ext_candidates()` (otherwise use the short-circuit branch).
 ///   * `filter_mode` is `All` or `FilesOnly`.
 fn scan_ext_fast_path(
     drive_idx: usize,
@@ -214,29 +181,16 @@ fn scan_ext_fast_path(
     cfg: DriveScanCfg,
     state: &mut DriveTopN,
 ) {
-    let mut visited = 0_usize;
-    for &ext_id in &filters.resolved_ext_ids {
-        for &rec_idx_u32 in drive.records_with_ext(ext_id).iter() {
-            if filters.cancelled_at(visited) {
-                return;
-            }
-            visited += 1;
-            let rec_idx = rec_idx_u32 as usize;
-            let Some(rec) = drive.records.get(rec_idx) else {
-                continue;
-            };
-            if !ext_candidate_passes(rec, &drive.names, filters, cfg.filter_mode) {
-                continue;
-            }
-            state.push(heap_entry_for(
-                drive_idx,
-                rec_idx,
-                rec,
-                drive,
-                cfg.sort_column,
-            ));
-        }
-    }
+    filters.for_each_ext_candidate(drive, cfg.filter_mode, |rec_idx, rec| {
+        state.push(heap_entry_for(
+            drive_idx,
+            rec_idx as usize,
+            rec,
+            drive,
+            cfg.sort_column,
+        ));
+        ControlFlow::Continue(())
+    });
 }
 
 /// Returns `true` if `rec` passes the full-scan branch's per-record
@@ -341,11 +295,12 @@ fn scan_drive_candidates(
     let ext_fast_path = search_filters.is_ext_only()
         && matches!(cfg.filter_mode, FilterMode::All | FilterMode::FilesOnly);
 
-    if ext_fast_path && !search_filters.resolved_ext_ids.is_empty() {
+    if ext_fast_path && search_filters.has_ext_candidates() {
         scan_ext_fast_path(drive_idx, drive, search_filters, cfg, &mut state);
     } else if ext_fast_path && !search_filters.extensions.is_empty() {
         // Short-circuit: `is_ext_only()` holds but none of the
-        // requested extensions exist on this drive.  Skip the drive
+        // requested extensions (and none of their dot-names) exist on
+        // this drive.  Skip the drive
         // entirely instead of falling through to an O(N) full scan
         // that `matches_record` would reject anyway.
         tracing::debug!(

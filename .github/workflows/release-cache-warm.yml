@@ -101,12 +101,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Override `.cargo/config.toml`'s `rustc-wrapper = "sccache"` setting
-  # for the same reason `release.yml` does — sccache isn't preinstalled
-  # on GitHub-hosted runners and would crash every `cargo` invocation
-  # at exec time.  Empty `RUSTC_WRAPPER` disables the wrapper without
-  # touching `config.toml`.
-  RUSTC_WRAPPER: ""
 
 jobs:
   warm:
@@ -117,13 +111,13 @@ jobs:
     name: 🔥 Warm ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
-    # Cache-warming is best-effort by design (see header comment).  A
-    # transient runner-image flake on any single target should not show
-    # the workflow as ❌ in PR checks / branch protection — only the
-    # release pipeline that consumes the warmed cache matters for
-    # release correctness.  Real regressions still surface via the
-    # workflow's run history and the per-job summary table.
-    continue-on-error: true
+    # A target that does not build here will not build in the release
+    # either, so a failed warm fails the run and is reported
+    # (`ci-failure-notify.yml`).  A runner-image or network flake is
+    # absorbed twice before that: the build step retries once, and
+    # `auto-rerun-transient.yml` reruns the job when its log or
+    # annotations show a transient cause.  The workflow is not a
+    # required check, so a red run blocks no merge.
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
     strategy:
@@ -159,9 +153,9 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         shell: bash
         run: |
-          # `rustup show` reads `rust-toolchain.toml` and installs the
+          # `rustup toolchain install` reads `rust-toolchain.toml` and installs the
           # exact channel + components pinned there.
-          rustup show
+          rustup toolchain install --no-self-update
 
           # Defensive: on `macos-latest` runner images the
           # `~/.cargo/bin/cargo` proxy is occasionally a stale symlink

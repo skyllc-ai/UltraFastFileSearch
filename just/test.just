@@ -112,7 +112,7 @@ lint-ci-linux:
         -w /workspace \
         -e CARGO_TERM_COLOR=always \
         rust:latest \
-        bash -lc "rustup show >/dev/null && cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings"
+        bash -lc "rustup toolchain install --no-self-update >/dev/null && cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings"
     printf "\033[0;32m✅ Linux CI lint gate passed\033[0m\n"
 
 # Cross-platform strict lint gate for Windows (cargo-xwin clippy).
@@ -306,6 +306,19 @@ gen-fast:
 # reaches the remote.
 fast-drift:
     @cargo run -q --release -p uffs-gen-hooks -- --target pre-commit --check
+
+# Write the fuzz crate's `Cargo.lock` again from the workspace's.
+#
+# `crates/uffs-mft/fuzz` is a workspace of its own, with its own lock.
+# Starting from a copy of the root `Cargo.lock`, cargo keeps the version
+# of every package the fuzz crate needs, drops the rest, and resolves
+# only what the fuzz crate adds (libfuzzer-sys, arbitrary).  Run it
+# after anything that changes `Cargo.lock` (`cargo update`, a version
+# bump); the `fuzz-lock` gate fails until the two agree.
+fuzz-lock:
+    cp Cargo.lock crates/uffs-mft/fuzz/Cargo.lock
+    cargo metadata --format-version 1 --manifest-path crates/uffs-mft/fuzz/Cargo.toml > /dev/null
+    python3 -B scripts/ci/check_fuzz_lock.py
 
 # Host-only on purpose — Windows (`lint-*-windows`) and Linux-in-Docker
 # (`lint-ci-linux`) are separate recipes.  They will be wired into this

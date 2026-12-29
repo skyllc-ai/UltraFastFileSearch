@@ -771,6 +771,10 @@ mod tests;
 mod usn_order_tests;
 
 #[cfg(test)]
+#[path = "compact_loader_filter_tests.rs"]
+mod filter_tests;
+
+#[cfg(test)]
 #[path = "compact_loader_path_oracle_tests.rs"]
 mod path_oracle_tests;
 

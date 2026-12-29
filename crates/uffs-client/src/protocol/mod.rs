@@ -356,6 +356,12 @@ pub struct SearchParams {
     /// Comma-separated extension filter (e.g. `"rs,toml,md"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ext: Option<String>,
+    /// `ext` was taken from the name pattern (`*.rs`, `>\\.rs$`), not given
+    /// as `--ext`.  Such a pattern also matches the file named exactly `.rs`,
+    /// which has no extension, and its tokens are never collection names.
+    /// A daemon that does not know the field treats `ext` as `--ext`.
+    #[serde(default)]
+    pub ext_from_name_pattern: bool,
 
     // ── Exclude ────────────────────────────────────────────────────
     /// Exclude glob pattern (e.g. `"backup*"`).
@@ -618,6 +624,7 @@ impl Default for SearchParams {
             older_accessed: None,
             attr: None,
             ext: None,
+            ext_from_name_pattern: false,
             exclude: None,
             path_contains: None,
             path_excludes: None,

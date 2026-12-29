@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  SPDX-License-Identifier: MPL-2.0
+  Copyright (c) 2025-2026 SKY, LLC.
+
+  Entitlements for the UFFS macOS executables under the hardened runtime
+  (docs/release-signing-and-homebrew.md).  Applied by
+  `just release-sign-macos`, which reads this file at the released
+  commit and passes it to every `codesign` call: the raw binaries, the
+  ones inside the archives, and UFFS.app.  The ad-hoc signature
+  release.yml applies does not use the hardened runtime, so this file
+  is inert for it.
+
+  Empty by design: command-line tools that read files the user names
+  and talk to their own daemon over a local socket need nothing here.
+  Add ONLY what a program actually does, each with the reason:
+
+  - com.apple.security.cs.disable-library-validation
+        loads a dylib signed by ANOTHER team (a vendor SDK); the notary
+        service accepts it for Developer ID
+  - com.apple.security.cs.allow-unsigned-executable-memory
+        JITs; almost never right for a Rust CLI
+
+  A restricted entitlement (application-identifier, keychain-access-
+  groups) is honored only inside an .app bundle with an embedded
+  provisioning profile; a bare binary carrying one is killed at launch.
+-->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>

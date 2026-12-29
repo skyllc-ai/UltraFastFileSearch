@@ -61,9 +61,6 @@
 //! `docs/architecture/code-quality/concurrency_policy.md` for the
 //! workspace contract.
 
-// Enable unstable Windows Unix domain socket support (Windows 10 1803+).
-#![cfg_attr(windows, feature(windows_unix_domain_sockets))]
-
 extern crate alloc;
 
 // Linked for this crate's binary target(s), which call
@@ -123,13 +120,16 @@ pub(crate) mod telemetry;
 /// Tracing-subscriber bootstrap (re-exports [`init_tracing`] as part
 /// of the daemon library's public API).
 pub mod log_init;
+/// When an idle daemon retires.
+mod retire;
 /// Graceful-shutdown + force-exit watchdog.
 mod shutdown;
 /// Pre-spawn startup helpers (panic-hook install, data-source
 /// gathering, lifecycle bootstrap).
 mod startup;
 
-pub use log_init::init_tracing;
+pub use log_init::{TracingSetup, init_tracing};
+pub use retire::Retire;
 
 /// Configuration for [`run_daemon`].
 pub struct DaemonConfig {
@@ -148,10 +148,8 @@ pub struct DaemonConfig {
     /// `spawn_journal_loops_for_warm_shards`'s ephemeral-instance
     /// guard in `lib.rs`).
     pub device_sources: Vec<(String, uffs_mft::platform::DriveLetter)>,
-    /// Idle timeout in seconds (0 = use default 7200s / 2 hours).
-    pub idle_timeout: u64,
-    /// Disable auto-retire.
-    pub no_retire: bool,
+    /// When the daemon retires on idle (`--idle-timeout`, `--no-retire`).
+    pub retire: Retire,
     /// Skip cache.
     pub no_cache: bool,
     /// Log level string (e.g. "info", "debug").

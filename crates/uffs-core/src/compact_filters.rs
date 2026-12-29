@@ -30,6 +30,8 @@
 //! tightening (smaller bloom, sampling) lands in Phase 6 (adaptive
 //! TTL + per-drive sizing).
 
+use uffs_text::case_fold::CaseFold;
+
 use crate::bloom::Bloom;
 use crate::compact::DriveCompactIndex;
 use crate::path_trie::PathTrie;
@@ -41,6 +43,21 @@ use crate::path_trie::PathTrie;
 /// uses the same target so the headline "≤ 50 MB on a 7-drive idle
 /// box" math is reproducible.
 pub(crate) const SHARD_BLOOM_TARGET_FPR: f64 = 0.01;
+
+/// Add `name` to `bloom` the way a drive's bloom holds a name: folded, and
+/// its extension in lowercase.
+///
+/// A bloom that says "not here" lets a search skip the drive, so every name
+/// that reaches a drive after its bloom was built goes through here - a
+/// record the USN journal creates or renames, and a change journaled while
+/// the drive is parked.
+pub fn bloom_insert_name(bloom: &mut Bloom, fold: CaseFold, name: &str, fold_buf: &mut Vec<u8>) {
+    bloom.insert(fold.fold_into(name, fold_buf).as_bytes());
+    let extension = crate::search::filters::extract_extension_after_dot(name);
+    if !extension.is_empty() {
+        bloom.insert(crate::search::filters::lowercase_into(extension, fold_buf).as_bytes());
+    }
+}
 
 impl DriveCompactIndex {
     /// Build a bloom filter populated with every record's
@@ -115,6 +132,15 @@ impl DriveCompactIndex {
 
     /// Extract a [`ParkedBody`](crate::compact_cache::parked::ParkedBody)
     /// view of this drive — bloom + trie + epoch + fold — for the
+    /// Add record `idx`'s name to the bloom, when the drive carries one.  See
+    /// [`bloom_insert_name`].
+    pub(crate) fn bloom_insert_record(&mut self, idx: u32, fold_buf: &mut Vec<u8>) {
+        let (Some(bloom), Some(rec)) = (self.bloom.as_mut(), self.records.get(idx as usize)) else {
+            return;
+        };
+        bloom_insert_name(bloom, self.fold, rec.name(&self.names), fold_buf);
+    }
+
     /// Warm → Parked tier transition.
     ///
     /// Phase 4 Commit F.  Reuses the in-memory `bloom` / `path_trie`
@@ -136,10 +162,12 @@ impl DriveCompactIndex {
     #[must_use]
     pub fn to_parked_body(&self) -> crate::compact_cache::ParkedBody {
         let bloom = self.bloom.clone().unwrap_or_else(|| self.build_bloom());
-        let path_trie = self
-            .path_trie
-            .clone()
-            .unwrap_or_else(|| self.build_path_trie());
+        // The trie is not patched between rebuilds, so with an overlay
+        // pending it is built from the records, not cloned.
+        let path_trie = match (&self.path_trie, &self.delta) {
+            (Some(trie), None) => trie.clone(),
+            _ => self.build_path_trie(),
+        };
         crate::compact_cache::ParkedBody {
             letter: self.letter,
             source_epoch: self.source_epoch,
@@ -196,7 +224,7 @@ mod tests {
                 ..CompactRecord::default()
             },
         ];
-        let fold = uffs_text::case_fold::CaseFold::default_table();
+        let fold = CaseFold::default_table();
         let trigram = TrigramIndex::build(&records, &names, fold);
         let children = ChildrenIndex::build(&records);
         let ext_index = ExtensionIndex::build(&records);
@@ -316,7 +344,7 @@ mod tests {
     fn empty_drive_builds_empty_filters_safely() {
         let names: Vec<u8> = Vec::new();
         let records: Vec<CompactRecord> = Vec::new();
-        let fold = uffs_text::case_fold::CaseFold::default_table();
+        let fold = CaseFold::default_table();
         let trigram = TrigramIndex::build(&records, &names, fold);
         let children = ChildrenIndex::build(&records);
         let ext_index = ExtensionIndex::build(&records);

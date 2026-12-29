@@ -1047,6 +1047,54 @@ fn count_with_extension_absent_on_drive_is_zero() {
     );
 }
 
+/// `*.git --count` counts what `*.git` lists: the files with the extension
+/// and the file named exactly `.git`, which has none.  `--ext git --count`
+/// counts the extension only.  A drive that holds only the dot-name is not
+/// skipped as "extension unknown here".
+#[test]
+fn count_for_an_extension_pattern_includes_the_dot_name() {
+    let assert_count = |drive: &DriveCompactIndex, filter: &AggregateFilter, expected: u64| {
+        let output = run_aggregate_with_filters(
+            &[drive],
+            &[AggregateSpec::new(AggregateKind::Count)],
+            &FinalizeOptions::default(),
+            None,
+            filter,
+            None,
+        )
+        .expect("count runs");
+        let data = &output.response.results[0].data;
+        assert!(
+            matches!(data, AggregateResultData::Count { value } if *value == expected),
+            "expected a count of {expected}; got {data:?}"
+        );
+    };
+    let from_pattern = AggregateFilter {
+        extensions: vec!["git".to_owned()],
+        dot_names: vec![".git".to_owned()],
+        ..AggregateFilter::default()
+    };
+    let explicit = AggregateFilter {
+        extensions: vec!["git".to_owned()],
+        ..AggregateFilter::default()
+    };
+
+    let both = build_drive_with_folder(uffs_mft::platform::DriveLetter::C, "Projects", &[
+        (".git", 101, 10, 4096, TS_JAN_2024),
+        ("bare.git", 102, 20, 4096, TS_JAN_2024),
+        ("HEAD", 103, 30, 4096, TS_JAN_2024),
+    ]);
+    assert_count(&both, &from_pattern, 2);
+    assert_count(&both, &explicit, 1);
+
+    let dot_name_only = build_drive_with_folder(uffs_mft::platform::DriveLetter::D, "Projects", &[
+        (".git", 101, 10, 4096, TS_JAN_2024),
+        ("HEAD", 103, 30, 4096, TS_JAN_2024),
+    ]);
+    assert_count(&dot_name_only, &from_pattern, 1);
+    assert_count(&dot_name_only, &explicit, 0);
+}
+
 // ── Full search-filter parity in the aggregation scan ────────────────
 //
 // Regression, 2026-08-13, found live: the aggregation scan honoured only

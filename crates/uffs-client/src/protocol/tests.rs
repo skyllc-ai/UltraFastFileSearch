@@ -1531,10 +1531,12 @@ fn from_cli_args_ext_glob_promoted() {
     );
 }
 
-/// Parity: `*.dll` and `* --ext dll` produce identical `SearchParams`
-/// after parsing.  This is the guarantee that makes the promotion safe.
+/// `*.dll` and `* --ext dll` parse to the same pattern and extension list
+/// and differ in one field: `ext_from_name_pattern`.  The glob also matches
+/// a file named exactly `.dll`, which has no extension, and the flag is how
+/// the daemon learns to return it.
 #[test]
-fn from_cli_args_ext_glob_equivalent_to_explicit_ext_flag() {
+fn from_cli_args_ext_glob_differs_from_explicit_ext_flag_by_one_field() {
     let glob_args: Vec<String> = vec!["*.dll".into()];
     let glob = SearchParams::from_cli_args(&glob_args).expect("parse");
 
@@ -1548,6 +1550,11 @@ fn from_cli_args_ext_glob_equivalent_to_explicit_ext_flag() {
         "case_sensitive parity"
     );
     assert_eq!(glob.match_path, explicit.match_path, "match_path parity");
+    assert!(glob.ext_from_name_pattern, "the glob stands for a pattern");
+    assert!(
+        !explicit.ext_from_name_pattern,
+        "--ext is the extension only"
+    );
 }
 
 /// `*.DLL` (uppercase) must lowercase the extension before inserting
@@ -1613,6 +1620,7 @@ fn from_cli_args_explicit_ext_preserved() {
     let params = SearchParams::from_cli_args(&args).expect("parse");
     // User explicitly said --ext exe — promotion must not touch that.
     assert_eq!(params.ext.as_deref(), Some("exe"));
+    assert!(!params.ext_from_name_pattern);
     // Pattern stays as-is since we did NOT promote (ext was already set).
     assert_eq!(params.pattern, "*.dll");
 }
@@ -1666,7 +1674,7 @@ fn from_cli_args_drive_prefix_with_ext_glob_promotes_both() {
 
 /// Non-glob rest: `D:notepad.exe` → drive=D + pattern=`notepad.exe`.
 /// Only the drive-prefix sugar fires; the ext-glob promotion is gated
-/// on `is_pure_ext_glob` which rejects literal patterns.
+/// on `extensions_of_name_pattern`, which rejects literal patterns.
 #[test]
 fn from_cli_args_drive_prefix_with_literal_preserves_pattern() {
     let args: Vec<String> = vec!["D:notepad.exe".into()];
@@ -1759,6 +1767,16 @@ fn from_cli_args_regex_alternation_promoted() {
     );
 }
 
+/// `>^\.git$` is the one name `.git`, not the extension `git`: as an
+/// extension it returned `bare.git` and left `.git` out. It stays a regex.
+#[test]
+fn from_cli_args_regex_for_one_whole_name_not_promoted() {
+    let args: Vec<String> = vec![">^\\.git$".into()];
+    let params = SearchParams::from_cli_args(&args).expect("parse");
+    assert_eq!(params.pattern, ">^\\.git$");
+    assert_eq!(params.ext, None);
+}
+
 /// Single-extension anchored regex `>.*\.rs$` is equivalent to `*.rs`
 /// — both must land on the same `(pattern=*, ext=rs)` shape.
 #[test]
@@ -1769,10 +1787,11 @@ fn from_cli_args_regex_single_ext_promoted() {
     assert_eq!(params.ext.as_deref(), Some("rs"));
 }
 
-/// Parity: `>.*\.(jpg|png)$` and `* --ext jpg,png` produce identical
-/// `SearchParams` after parsing.  Guarantees the rewrite is lossless.
+/// `>.*\.(jpg|png)$` and `* --ext jpg,png` parse to the same pattern and
+/// extension list and differ in `ext_from_name_pattern` only (the regex also
+/// matches files named exactly `.jpg` and `.png`).
 #[test]
-fn from_cli_args_regex_alternation_equivalent_to_explicit_ext_flag() {
+fn from_cli_args_regex_alternation_differs_from_explicit_ext_flag_by_one_field() {
     let regex_args: Vec<String> = vec![">.*\\.(jpg|png)$".into()];
     let regex = SearchParams::from_cli_args(&regex_args).expect("parse");
 
@@ -1786,6 +1805,29 @@ fn from_cli_args_regex_alternation_equivalent_to_explicit_ext_flag() {
         "case_sensitive parity"
     );
     assert_eq!(regex.match_path, explicit.match_path, "match_path parity");
+    assert!(
+        regex.ext_from_name_pattern,
+        "the regex stands for a pattern"
+    );
+    assert!(
+        !explicit.ext_from_name_pattern,
+        "--ext is the extension only"
+    );
+}
+
+/// The flag travels: it is on the wire when set, and a request written
+/// before the field existed reads as "not from a pattern".
+#[test]
+fn ext_from_name_pattern_round_trips_and_defaults_to_false() {
+    let params = SearchParams::from_cli_args(&["*.git".to_owned()]).expect("parse");
+    let wire = serde_json::to_value(&params).expect("serialize");
+    assert_eq!(wire.get("ext_from_name_pattern"), Some(&true.into()));
+    let back: SearchParams = serde_json::from_value(wire).expect("deserialize");
+    assert!(back.ext_from_name_pattern);
+
+    let older: SearchParams =
+        serde_json::from_str(r#"{"pattern":"*","ext":"git"}"#).expect("deserialize");
+    assert!(!older.ext_from_name_pattern);
 }
 
 /// Uppercase extensions in the regex must be lowercased before going

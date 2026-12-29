@@ -55,12 +55,6 @@ env:
   # Match local policy (.cargo/config.toml sets `incremental = false`)
   # so green-locally ↔ green-in-CI.
   CARGO_INCREMENTAL: 0
-  # sccache is configured for local dev via .cargo/config.toml; the
-  # GitHub-hosted runners don't have it installed, so we explicitly
-  # disable the wrapper here.  An empty RUSTC_WRAPPER defeats the
-  # config value without touching .cargo/config.toml (which would
-  # hurt local dev UX).
-  RUSTC_WRAPPER: ""
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
   CARGO_BUILD_JOBS: 2
@@ -229,7 +223,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -255,7 +249,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -279,7 +273,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -308,7 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -329,7 +323,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - run: cargo fmt --all -- --check
 
   # ─────────────────────────────────────────────────────────────────────
@@ -367,7 +361,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -381,7 +375,7 @@ jobs:
 
       - name: Install cargo-vet
         if: needs.classify.outputs.dep == 'true'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-vet
 
@@ -409,7 +403,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -441,7 +435,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-clippy-no-default
@@ -473,7 +467,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -510,7 +504,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-test-build
@@ -547,12 +541,12 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-test-build
           save-if: 'false'
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
 
@@ -588,12 +582,12 @@ jobs:
           # forensics) that needs commit ancestry.
           fetch-depth: 0
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-security
 
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny,cargo-vet,cargo-machete
 
@@ -671,7 +665,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-windows
@@ -689,7 +683,7 @@ jobs:
       # Exercise the same suite natively on Windows in the merge queue so the
       # class is caught before merge. Mirrors the ubuntu `tests` job's
       # invocation; `#[ignore]`d live-MFT tests still skip.
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
       - run: cargo nextest run --workspace --all-features --lib --tests --profile ci --locked

@@ -74,8 +74,53 @@ fn create_secure_dir_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("x").join("y");
     create_secure_dir(&target).unwrap();
+    assert!(target.is_dir(), "the directory and its parents are created");
     // Second call on an existing dir must still succeed.
     create_secure_dir(&target).unwrap();
+    assert!(target.is_dir());
+}
+
+#[test]
+fn write_secret_file_stores_exactly_the_given_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("key.bin");
+    write_secret_file(&path, b"deadbeef").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"deadbeef");
+}
+
+#[test]
+fn write_secret_file_refuses_to_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("key.bin");
+    std::fs::write(&path, b"first").unwrap();
+    let err = write_secret_file(&path, b"second").expect_err("must refuse existing path");
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"first", "content untouched");
+}
+
+#[cfg(unix)]
+#[test]
+fn set_file_permissions_owner_only_narrows_to_0600() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.bin");
+    std::fs::write(&path, b"data").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    set_file_permissions_owner_only(&path).unwrap();
+
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "got {mode:o}");
+}
+
+#[cfg(unix)]
+#[test]
+fn set_file_permissions_owner_only_reports_a_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("absent.bin");
+    let err = set_file_permissions_owner_only(&path).expect_err("nothing to chmod");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(!path.exists(), "the call must not create the file");
 }
 
 #[cfg(unix)]
@@ -154,6 +199,118 @@ fn secure_remove_zeroes_then_unlinks() {
     assert!(!path.exists(), "file must be unlinked after secure_remove");
 }
 
+/// A sink that records the size of every `write` call and keeps the bytes,
+/// so the chunking of [`write_zeros`] is observable.
+#[derive(Default)]
+struct RecordingSink {
+    /// Length of each `write` call, in call order.
+    chunks: Vec<usize>,
+    /// Everything written, concatenated.
+    bytes: Vec<u8>,
+}
+
+impl io::Write for RecordingSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.chunks.push(buf.len());
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn write_zeros_writes_full_chunks_then_the_remainder() {
+    let mut sink = RecordingSink::default();
+    let len = 3 * ZERO_BUF_SIZE + 5;
+    write_zeros(&mut sink, u64::try_from(len).unwrap()).unwrap();
+
+    assert_eq!(ZERO_BUF_SIZE, 65_536, "the wipe buffer is 64 KiB");
+    assert_eq!(
+        sink.chunks,
+        [ZERO_BUF_SIZE, ZERO_BUF_SIZE, ZERO_BUF_SIZE, 5],
+        "64 KiB writes, then the tail"
+    );
+    assert_eq!(sink.bytes.len(), len);
+    assert!(sink.bytes.iter().all(|&byte| byte == 0), "only zeros");
+}
+
+#[test]
+fn write_zeros_of_nothing_writes_nothing() {
+    let mut sink = RecordingSink::default();
+    write_zeros(&mut sink, 0).unwrap();
+    assert!(sink.chunks.is_empty(), "no write call for an empty wipe");
+}
+
+#[test]
+fn write_zeros_stops_at_the_first_sink_error() {
+    /// A sink that accepts nothing.
+    struct FullDisk;
+    impl io::Write for FullDisk {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::StorageFull))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let err = write_zeros(&mut FullDisk, 10).expect_err("the sink error must surface");
+    assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+}
+
+#[test]
+fn secure_remove_overwrites_every_byte_before_unlinking() {
+    // A second hard link keeps the file's data blocks reachable after
+    // `secure_remove` unlinks its own name, so the overwrite is observable:
+    // same length, every byte zero.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("victim.bin");
+    let witness = dir.path().join("witness.bin");
+    let len = 2 * ZERO_BUF_SIZE + 1234;
+    std::fs::write(&path, vec![0xA5_u8; len]).unwrap();
+    std::fs::hard_link(&path, &witness).unwrap();
+
+    secure_remove(&path).unwrap();
+
+    assert!(!path.exists(), "the removed name is gone");
+    let remains = std::fs::read(&witness).unwrap();
+    assert_eq!(
+        remains.len(),
+        len,
+        "the wipe covers the whole file, no more"
+    );
+    assert!(
+        remains.iter().all(|&byte| byte == 0),
+        "every byte must be overwritten with zero before the unlink"
+    );
+}
+
+#[test]
+fn secure_remove_of_an_empty_file_unlinks_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty.bin");
+    std::fs::write(&path, b"").unwrap();
+    secure_remove(&path).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn secure_remove_reports_a_path_it_cannot_open() {
+    // A directory cannot be opened for writing. That is not "absent": the
+    // error must surface rather than be reported as a successful wipe.
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a-directory");
+    std::fs::create_dir(&target).unwrap();
+
+    let err = secure_remove(&target).expect_err("a directory is not wipeable");
+    assert_ne!(err.kind(), io::ErrorKind::NotFound);
+    assert!(target.is_dir(), "the directory is left alone");
+}
+
 #[test]
 fn secure_remove_absent_is_ok() {
     let dir = tempfile::tempdir().unwrap();
@@ -162,7 +319,6 @@ fn secure_remove_absent_is_ok() {
     secure_remove(&path).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn paths_identical_true_for_hardlink() {
     let dir = tempfile::tempdir().unwrap();
@@ -188,7 +344,6 @@ fn paths_identical_true_for_symlink_target() {
     assert!(paths_identical(&target, &link).unwrap());
 }
 
-#[cfg(unix)]
 #[test]
 fn paths_identical_false_for_different_files() {
     let dir = tempfile::tempdir().unwrap();
@@ -200,6 +355,47 @@ fn paths_identical_false_for_different_files() {
         !paths_identical(&first, &second).unwrap(),
         "distinct files must not be identical"
     );
+}
+
+#[test]
+fn paths_identical_true_for_two_spellings_of_one_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let file = sub.join("data.bin");
+    std::fs::write(&file, b"data").unwrap();
+    let detour = sub.join("..").join("sub").join("data.bin");
+
+    assert!(paths_identical(&file, &file).unwrap(), "a path is itself");
+    assert!(
+        paths_identical(&file, &detour).unwrap(),
+        "`sub/../sub/data.bin` names the same file"
+    );
+}
+
+#[test]
+fn paths_identical_compares_directories_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("one");
+    let second = dir.path().join("two");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+
+    assert!(paths_identical(&first, &first.join(".")).unwrap());
+    assert!(!paths_identical(&first, &second).unwrap());
+}
+
+#[test]
+fn paths_identical_reports_a_missing_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let present = dir.path().join("present.bin");
+    std::fs::write(&present, b"data").unwrap();
+    let absent = dir.path().join("absent.bin");
+
+    let first_missing = paths_identical(&absent, &present).expect_err("first path missing");
+    assert_eq!(first_missing.kind(), io::ErrorKind::NotFound);
+    let second_missing = paths_identical(&present, &absent).expect_err("second path missing");
+    assert_eq!(second_missing.kind(), io::ErrorKind::NotFound);
 }
 
 #[test]
@@ -248,11 +444,16 @@ fn create_new_file_exclusive_writes_content() {
 /// explanatory comments) so the guard tracks behaviour, not prose.
 #[test]
 fn fs_module_spawns_no_subprocess() {
-    let source = include_str!("../fs.rs");
-    assert!(
-        !source.contains("Command::new") && !source.contains("process::Command"),
-        "fs.rs must not spawn a subprocess (perf regression guard, WI-8.1 / v0.5.111)"
-    );
+    for (name, source) in [
+        ("fs.rs", include_str!("../fs.rs")),
+        ("fs/unix.rs", include_str!("unix.rs")),
+        ("fs/win.rs", include_str!("win.rs")),
+    ] {
+        assert!(
+            !source.contains("Command::new") && !source.contains("process::Command"),
+            "{name} must not spawn a subprocess (perf regression guard, WI-8.1 / v0.5.111)"
+        );
+    }
 }
 
 #[cfg(unix)]

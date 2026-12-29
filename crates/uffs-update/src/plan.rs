@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
+use crate::proc;
+
 /// Snapshot binary stem for the Access Broker (`uffs-broker.exe`).
 const BROKER_STEM: &str = "uffs-broker";
 /// Snapshot running-component name for the Access Broker (vs. its binary stem).
@@ -38,7 +40,7 @@ pub(crate) struct Snapshot {
 pub(crate) struct SnapTarget {
     /// Install directory.
     pub(crate) root: PathBuf,
-    /// Channel (`winget` / `unmanaged` / `dev-build`).
+    /// Channel (`winget` / `homebrew` / `unmanaged` / `dev-build`).
     pub(crate) channel: String,
     /// Binaries present in this root.
     #[serde(default)]
@@ -60,9 +62,8 @@ pub(crate) struct SnapBinary {
 pub(crate) struct SnapRunning {
     /// Component kind: `daemon` / `broker` / `mcp`.
     pub(crate) component: String,
-    /// OS process id at snapshot time. The doctor probes its liveness;
-    /// quiesce/restore act via the PID file + native SCM (`uffs-winsvc`) +
-    /// the captured command line, never this (stale-by-restart) raw pid.
+    /// OS process id at snapshot time, stale once the process restarts. Ask
+    /// [`Self::is_running`], which also checks whose PID it is now.
     pub(crate) pid: u32,
     /// Image path.
     #[serde(default)]
@@ -70,6 +71,32 @@ pub(crate) struct SnapRunning {
     /// Exact launch command line (the restart recipe).
     #[serde(default)]
     pub(crate) command_line: Option<String>,
+}
+
+impl SnapRunning {
+    /// Image stem of this component's program, if it is one we know.
+    fn stem(&self) -> Option<&'static str> {
+        match self.component.as_str() {
+            "daemon" => Some("uffsd"),
+            BROKER_COMPONENT => Some(BROKER_STEM),
+            "mcp" => Some("uffsmcp"),
+            "watchdog" => Some("uffs-watchdog"),
+            _ => None,
+        }
+    }
+
+    /// `true` while the recorded PID is still this component's program, not
+    /// another one the OS has given the PID to since.
+    pub(crate) fn is_running(&self) -> bool {
+        self.stem()
+            .is_some_and(|stem| proc::is_running(self.pid, stem))
+    }
+
+    /// `true` while any process runs this component's image.
+    pub(crate) fn is_image_running(&self) -> bool {
+        self.stem()
+            .is_some_and(|stem| proc::is_image_running(stem, self.image_path.as_deref()))
+    }
 }
 
 impl Snapshot {
@@ -173,7 +200,8 @@ impl Snapshot {
     }
 
     /// Roots the **updater** owns: `unmanaged` only. `WinGet` roots are
-    /// delegated to `winget upgrade` by `uffs-cli`; dev-build roots are
+    /// delegated to `winget upgrade` by `uffs-cli`; Homebrew roots are left
+    /// to `brew upgrade` (their files are Homebrew's); dev-build roots are
     /// never auto-updated.
     pub(crate) fn unmanaged_targets(&self) -> impl Iterator<Item = &SnapTarget> {
         self.targets
@@ -233,6 +261,30 @@ mod tests {
           "command_line": "uffsd --no-retire" }
       ]
     }"#;
+
+    #[test]
+    fn a_homebrew_root_is_not_the_updaters() {
+        // `uffs --update snapshot` records a Homebrew install under its own
+        // channel: nothing in it is acquired, staged or swapped.
+        let snap: Snapshot = serde_json::from_str(
+            r#"{
+              "schema": 2, "to_version": "0.6.48",
+              "targets": [
+                { "root": "/opt/homebrew/bin", "channel": "homebrew",
+                  "binaries": [ { "name": "uffs", "on_disk_version": "0.6.47" },
+                                { "name": "uffsd", "on_disk_version": "0.6.47" } ] }
+              ],
+              "running": []
+            }"#,
+        )
+        .expect("parse");
+        assert_eq!(snap.unmanaged_targets().count(), 0);
+        assert_eq!(snap.winget_targets().count(), 0);
+        assert!(
+            snap.installed_binaries().is_empty(),
+            "no binary of a Homebrew root is the updater's to replace"
+        );
+    }
 
     #[test]
     fn parses_and_filters_unmanaged() {

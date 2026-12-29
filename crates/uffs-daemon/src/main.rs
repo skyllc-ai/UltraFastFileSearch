@@ -12,15 +12,10 @@
 //! uffs-daemon                          # default settings
 //! uffs-daemon --mft-file C.bin D.bin   # load specific MFT files
 //! uffs-daemon --idle-timeout 300       # retire after 5 min idle
+//! uffs-daemon --idle-timeout 0         # never retire (as --no-retire)
 //! uffs-daemon --no-retire              # stay running indefinitely
 //! uffs-daemon --log-level debug        # verbose logging
 //! ```
-// Note: the `windows_unix_domain_sockets` nightly feature is declared in
-// `lib.rs` (where `std::os::windows::net::UnixListener` is actually used
-// by the `ipc` module).  The thin binary here only calls
-// `uffs_daemon::run_daemon()` and does not directly name any
-// feature-gated item, so declaring the feature here produces a
-// `unused_features` warning.
 
 use std::path::PathBuf;
 
@@ -92,7 +87,8 @@ struct Cli {
     #[arg(long = "drive", value_name = "LETTER")]
     drives: Vec<uffs_mft::platform::DriveLetter>,
 
-    /// Idle timeout in seconds before auto-retire (default: 7200 = 2 hours).
+    /// Idle timeout in seconds before auto-retire (default: 7200 = 2 hours;
+    /// 0 = never retire, the same as `--no-retire`).
     #[arg(long, default_value = "7200")]
     idle_timeout: u64,
 
@@ -169,7 +165,16 @@ async fn main() -> anyhow::Result<()> {
         .or_else(|_| std::env::var("RUST_LOG"))
         .unwrap_or_else(|_| cli.log_level.clone());
 
-    let _guard = uffs_daemon::init_tracing(&log_spec, cli.log_file.as_deref());
+    let tracing_setup = uffs_daemon::init_tracing(&log_spec, cli.log_file.as_deref());
+    // Tracing is not up for these (they say why it is not up as asked), so
+    // stderr is the channel; a failure to write it is the daemon's error.
+    {
+        use std::io::Write as _;
+        let mut stderr = std::io::stderr().lock();
+        for warning in &tracing_setup.warnings {
+            writeln!(stderr, "{warning}")?;
+        }
+    }
 
     // Startup parameter dump — emitted at DEBUG so it is available for
     // diagnostics (`--log-level debug`) but never pollutes the default
@@ -199,8 +204,7 @@ async fn main() -> anyhow::Result<()> {
         mft_files: cli.mft_files,
         data_dir: cli.data_dir_arg,
         drives: cli.drives,
-        idle_timeout: cli.idle_timeout,
-        no_retire: cli.no_retire,
+        retire: uffs_daemon::Retire::from_flags(cli.idle_timeout, cli.no_retire),
         no_cache: cli.no_cache,
         log_level: cli.log_level,
         log_file: cli.log_file,

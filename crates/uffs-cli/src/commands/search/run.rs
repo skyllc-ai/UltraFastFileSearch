@@ -14,7 +14,10 @@ use anyhow::{Context as _, Result};
 use uffs_client::error::ClientError;
 use uffs_client::protocol::response::SearchPayload;
 
-use super::args::{extract_spawn_args, inject_no_output_for_null_stdout, resolve_out_path};
+use super::args::{
+    extract_spawn_args, inject_no_output_for_null_stdout, options, resolve_out_path,
+    with_default_format,
+};
 use super::dispatch::{write_aggregations, write_rows, write_rows_into};
 use super::unfinished;
 use crate::client_profile::{ClientProfile, OutputCost, PayloadSummary, print_client_profile};
@@ -45,24 +48,13 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    // Command-typo hint. If the first token is a `--`-flag that the shared
-    // parser rejects AND it is a near-miss of a management command, surface a
-    // "did you mean" hint up front instead of spinning up the daemon only for
-    // it to return a bare unknown-flag error. The CLI suggests over ITS own
-    // command set; flag validation stays in `uffs_client::from_cli_args`, so
-    // the daemon never learns CLI commands (design: cli-grammar.md §6).
-    if let Some(first) = args.first()
-        && first.starts_with("--")
-        && dispatch::Command::from_token(first).is_none()
-        && let Err(uffs_client::protocol::cli_args::Error::UnknownFlag { flag }) =
-            uffs_client::protocol::SearchParams::from_cli_args(args)
-        && let Some(command) = dispatch::suggest_command(&flag)
-    {
-        anyhow::bail!(
-            "`{flag}` is not a known search flag.\n\
-             Did you mean the command `uffs {command}`?  (run `uffs {command} --help`)"
-        );
-    }
+    // The command line is checked here, before a daemon is contacted or
+    // started.  The daemon parses the same vector with the same parser and
+    // would refuse it too, but only once it is up: a quoting mistake cost a
+    // cold start (minutes on a machine with many volumes) to learn about,
+    // and an older daemon still running after an update did not refuse it.
+    let args_owned = daemon_args(args);
+    check_command_line(args, &args_owned)?;
 
     // Extract daemon-spawn args (--data-dir, --mft-file, --no-cache)
     // from the raw args so we can auto-start the daemon if needed.
@@ -78,15 +70,6 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
     let ready_ms = t_ready.elapsed().as_millis();
 
     let t_search = std::time::Instant::now();
-    // Resolve relative --out paths to absolute using the CLI's cwd, since the
-    // daemon process runs in a different working directory.
-    // Phase 3.1 NUL fast path: when stdout is redirected to the null
-    // device (e.g. `uffs *.dll > NUL`), inject `--no-output` so the
-    // daemon skips row materialisation + `paths_blob` construction
-    // + IPC row transfer entirely.  Saves ~20-30 ms on medium result
-    // sets that would otherwise push 3.5 MB through the pipe just to
-    // discard the bytes client-side.
-    let args_owned: Vec<String> = inject_no_output_for_null_stdout(resolve_out_path(args));
     let raw_response = match search_retry::search_cli_with_warm_retry(&mut client, &args_owned) {
         Ok(response) => response,
         Err(ClientError::Timeout) => anyhow::bail!(unfinished::timeout_message(
@@ -113,14 +96,14 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
         serde_json::from_value(raw_response)
             .with_context(|| "Failed to deserialize search response from daemon")?;
 
-    let profiling = args
+    let profiling = options(args)
         .iter()
         .any(|arg| arg == "--profile" || arg == "--benchmark");
 
     // OPT-4: When --out is specified, the daemon writes the file directly
     // and returns `SearchPayload::Empty`.  Don't overwrite the file.
     // Handles both `--out foo.csv` (separate arg) and `--out=foo.csv` (= form).
-    let has_out = args
+    let has_out = options(args)
         .iter()
         .any(|arg| arg == "--out" || arg.starts_with("--out="));
     let daemon_wrote_file = has_out && response.payload.is_empty();
@@ -136,9 +119,9 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
         OutputMode::Stdout => {
             let t_out = std::time::Instant::now();
             if !daemon_wrote_file {
-                write_search_payload(response.payload, args, &mut OutputTarget::Stdout)?;
+                write_search_payload(response.payload, &args_owned, &mut OutputTarget::Stdout)?;
             }
-            write_aggregation_values(&response.aggregations, args)?;
+            write_aggregation_values(&response.aggregations, &args_owned)?;
             Some(OutputCost {
                 ms: t_out.elapsed().as_millis(),
                 bytes: payload_bytes,
@@ -149,7 +132,11 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
             let t_out = std::time::Instant::now();
             let mut sink = CountingSink::default();
             if !daemon_wrote_file {
-                write_search_payload(response.payload, args, &mut OutputTarget::Sink(&mut sink))?;
+                write_search_payload(
+                    response.payload,
+                    &args_owned,
+                    &mut OutputTarget::Sink(&mut sink),
+                )?;
             }
             if !response.aggregations.is_empty() {
                 // Aggregations render as pretty JSON into the sink — the
@@ -181,6 +168,49 @@ pub(crate) fn run_search(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse a command line the shared parser refuses, without a daemon.
+///
+/// `typed` is what the user wrote and `sent` what the daemon would receive
+/// (see [`daemon_args`]).  A first token that is a near-miss of a management
+/// command gets a "did you mean" hint: the CLI suggests over its own command
+/// set, and flag validation stays in `uffs_client::from_cli_args`, so the
+/// daemon never learns CLI commands (design: cli-grammar.md §6).
+fn check_command_line(typed: &[String], sent: &[String]) -> Result<()> {
+    use uffs_client::protocol::cli_args::Error;
+
+    let Err(err) = uffs_client::protocol::SearchParams::from_cli_args(sent) else {
+        return Ok(());
+    };
+    if let Error::UnknownFlag { flag } = &err
+        && let Some(first) = typed.first()
+        && first.starts_with("--")
+        && dispatch::Command::from_token(first).is_none()
+        && let Some(command) = dispatch::suggest_command(flag)
+    {
+        anyhow::bail!(
+            "`{flag}` is not a known search flag.\n\
+             Did you mean the command `uffs {command}`?  (run `uffs {command} --help`)"
+        );
+    }
+    Err(anyhow::Error::new(err))
+}
+
+/// The argument vector the daemon receives: `--out` made absolute (the
+/// daemon runs in another directory), the default `--format` named (so the
+/// daemon renders the format the CLI prints: a table on a terminal, CSV
+/// otherwise), and `--no-output` added when stdout is the null device.
+///
+/// The last is the NUL fast path (`uffs *.dll > NUL`): the daemon skips row
+/// materialisation, `paths_blob` construction and the row transfer.  That
+/// saves ~20-30 ms on a medium result set, which would otherwise push 3.5 MB
+/// through the pipe for the client to discard.
+fn daemon_args(args: &[String]) -> Vec<String> {
+    inject_no_output_for_null_stdout(with_default_format(
+        resolve_out_path(args),
+        super::dispatch::stdout_is_terminal(),
+    ))
+}
+
 /// Where a search's rows go on the client.
 ///
 /// * `Stdout` — the normal path, and `--benchmark -v`.
@@ -208,7 +238,7 @@ enum OutputMode {
 impl OutputMode {
     /// Decide the output mode from the raw search args.
     fn from_args(args: &[String]) -> Self {
-        let has = |flag: &str| args.iter().any(|arg| arg == flag);
+        let has = |flag: &str| options(args).iter().any(|arg| arg == flag);
         if has("--no-output") {
             Self::Skip
         } else if has("--benchmark") && !has("-v") && !has("--verbose") {
@@ -290,11 +320,25 @@ fn write_aggregation_values(
     // and pass the slice to the helper.  Allocation is one per
     // aggregation bucket, which is trivial compared to the
     // aggregation itself.
-    let agg_values: Vec<serde_json::Value> = aggregations
+    let agg_values = aggregations
         .iter()
-        .filter_map(|agg| serde_json::to_value(agg).ok())
-        .collect();
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| "Failed to encode an aggregation result")?;
     write_aggregations(&agg_values, args)
+}
+
+/// Re-encode typed rows as JSON values for the per-row writer.
+///
+/// A row that cannot be encoded fails the search.  Leaving it out would
+/// print fewer rows than matched, with nothing to say so.
+fn encode_rows(
+    rows: &[uffs_client::protocol::response::SearchRow],
+) -> Result<Vec<serde_json::Value>> {
+    rows.iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| "Failed to encode a result row")
 }
 
 /// Write the daemon's search payload to stdout, picking the fastest
@@ -374,25 +418,18 @@ fn write_search_payload(
             // duplicating the column-resolution logic.
             let shmem_resp = uffs_client::shmem::read_search_results(std::path::Path::new(&path))
                 .with_context(|| format!("Failed to read shmem_rows from {path}"))?;
-            let row_values: Vec<serde_json::Value> = shmem_resp
+            let rows = shmem_resp
                 .payload
                 .into_inline_rows()
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|row| serde_json::to_value(row).ok())
-                .collect();
-            write_row_values(&row_values, args, target)?;
+                .with_context(|| format!("{path} does not hold result rows"))?;
+            write_row_values(&encode_rows(&rows)?, args, target)?;
         }
         SearchPayload::InlineRows(rows) => {
             // Traditional per-row format dispatch.  `write_rows`
             // accepts `&[serde_json::Value]` for format flexibility
             // (extract_field, parity-compat, drilldown), so re-
             // serialise the typed rows once up front.
-            let row_values: Vec<serde_json::Value> = rows
-                .iter()
-                .filter_map(|row| serde_json::to_value(row).ok())
-                .collect();
-            write_row_values(&row_values, args, target)?;
+            write_row_values(&encode_rows(&rows)?, args, target)?;
         }
     }
     Ok(())
@@ -414,10 +451,100 @@ fn write_row_values(
 mod tests {
     use uffs_client::protocol::SearchParams;
 
-    use super::OutputMode;
+    use super::{OutputMode, check_command_line, daemon_args, encode_rows};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// A result row as the daemon sends it, named `name`.
+    fn row(name: &str) -> uffs_client::protocol::response::SearchRow {
+        uffs_client::protocol::response::SearchRow {
+            drive: uffs_mft::platform::DriveLetter::C,
+            path: format!("C:\\{name}"),
+            name: name.to_owned(),
+            size: 1,
+            is_directory: false,
+            modified: 0,
+            created: 0,
+            accessed: 0,
+            flags: 0,
+            allocated: 0,
+            descendants: 0,
+            treesize: 0,
+            tree_allocated: 0,
+            malformed: false,
+            malformed_path: false,
+            name_hex: None,
+            file_reference: 0,
+        }
+    }
+
+    /// The per-row writer gets one value for every row, in the order the
+    /// daemon sent them.
+    #[test]
+    fn every_row_is_encoded_in_order() {
+        let rows = [row("a.txt"), row("b.txt"), row("c.txt")];
+        let values = encode_rows(&rows).expect("rows encode");
+        let names: Vec<_> = values
+            .iter()
+            .map(|value| value.get("name").and_then(serde_json::Value::as_str))
+            .collect();
+        assert_eq!(names, [Some("a.txt"), Some("b.txt"), Some("c.txt")]);
+    }
+
+    /// What the CLI says about `typed` before it contacts a daemon.
+    fn refusal(line: &[&str]) -> Option<String> {
+        let typed = args(line);
+        check_command_line(&typed, &daemon_args(&typed))
+            .err()
+            .map(|err| format!("{err:#}"))
+    }
+
+    /// A command line the daemon would search passes the local check, with
+    /// what the CLI adds to it (`--format`, an absolute `--out`) included.
+    #[test]
+    fn a_valid_command_line_passes_the_local_check() {
+        assert_eq!(refusal(&["*.txt"]), None);
+        assert_eq!(refusal(&["*.txt", "--sep", ";", "--out", "x.csv"]), None);
+        assert_eq!(refusal(&["*", "--exclude", "*$RECYCLE.BIN*"]), None);
+        assert_eq!(refusal(&["*.txt", "--quotes", "'"]), None);
+        assert_eq!(refusal(&["--drive", "C", "--", "--odd-name"]), None);
+    }
+
+    /// The values `cmd.exe` hands over with their single quotes are refused
+    /// here, so the user learns it without a daemon starting first.
+    #[test]
+    fn single_quoted_values_are_refused_without_a_daemon() {
+        let sep = refusal(&["*.txt", "--sep", "';'"]).expect("`';'` is refused");
+        assert!(
+            sep.starts_with("--sep: ';' arrived with its quote characters"),
+            "{sep}"
+        );
+        assert!(sep.contains("cmd.exe"), "{sep}");
+
+        let pattern = refusal(&["'*.csv'"]).expect("`'*.csv'` is refused");
+        assert!(
+            pattern.starts_with("pattern: '*.csv' arrived with its quote characters"),
+            "{pattern}"
+        );
+    }
+
+    /// An unknown flag is named; a first token that is nearly a command gets
+    /// the hint instead, and a flag further along does not.
+    #[test]
+    fn unknown_flags_are_named_and_command_typos_get_a_hint() {
+        let unknown = refusal(&["*.txt", "--bogus"]).expect("`--bogus` is refused");
+        assert_eq!(unknown, "Unknown flag: '--bogus'");
+
+        let typo = refusal(&["--updat"]).expect("`--updat` is refused");
+        assert!(
+            typo.contains("Did you mean the command `uffs --update`?"),
+            "{typo}"
+        );
+
+        let later = refusal(&["*.txt", "--updat"]).expect("`--updat` is refused");
+        assert_eq!(later, "Unknown flag: '--updat'");
     }
 
     /// `--benchmark` must run the output pipeline into the sink (it is
@@ -490,11 +617,15 @@ mod tests {
         // `*.rs` is promoted to pattern="*" + ext=Some("rs") so the
         // daemon can route through the ExtensionIndex fast path in
         // `numeric_top_n::ext_fast_path` instead of the trigram + glob
-        // path.  See `is_pure_ext_glob` in cli_args.rs for the shape
-        // acceptance matrix and `test_from_cli_args_ext_glob_promoted`
-        // in uffs-client for the full rewrite semantics.
+        // path.  See `uffs_mft::platform::ext_pattern` for which shapes
+        // qualify and `test_from_cli_args_ext_glob_promoted` in uffs-client
+        // for the full rewrite semantics.
         assert_eq!(params.pattern, "*");
         assert_eq!(params.ext.as_deref(), Some("rs"));
+        assert!(
+            params.ext_from_name_pattern,
+            "the daemon must know the extension stands for a pattern"
+        );
         assert_eq!(params.drives, vec![uffs_mft::platform::DriveLetter::C]);
         assert_eq!(params.output_tz_offset_hours, Some(-8_i32));
     }

@@ -634,7 +634,7 @@ mod tests {
         let mut serialized = super::super::serialize_compact(&index);
 
         // Flip the first magic byte.
-        let byte = serialized.get_mut(0).expect("non-empty buffer");
+        let byte = serialized.first_mut().expect("non-empty buffer");
         *byte = byte.wrapping_add(1);
 
         let _err = deserialize_parked_body(&serialized, uffs_mft::platform::DriveLetter::C)

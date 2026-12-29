@@ -107,9 +107,11 @@ These must all be ✅ before the R9 go-live PR opens:
       section.
 - [ ] Release PR merged on `main` → release-plz creates the tag
       → `release.yml` builds + uploads binaries.
-- [ ] Binaries visible on the GitHub Release page (15 binaries,
-      1 CHECKSUMS, 13 SBOMs — see `release.yml` for the asset
-      manifest).
+- [ ] Assets visible on the GitHub Release page: the per-platform
+      ZIP bundles and raw binaries, `CHECKSUMS.txt` / `SHA256SUMS`,
+      one SBOM per crate, and the manual as
+      `UFFS-User-Manual-<tag>.pdf` (see `release.yml` for the asset
+      manifest; the `build-manual` job builds the PDF).
 - [ ] Publish job succeeds for all eligible crates (check Actions
       run logs; expect one successful publish step per publishable
       crate — currently 2: `uffs-time`, `uffs-text`).

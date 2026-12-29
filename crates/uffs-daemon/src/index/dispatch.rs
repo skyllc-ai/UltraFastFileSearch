@@ -32,6 +32,7 @@
 use alloc::sync::Arc;
 
 use futures::{FutureExt as _, StreamExt as _};
+use uffs_core::search::filters::ExtTerms;
 
 use super::{InFlightLoad, InFlightPromotes, IndexManager};
 use crate::cache::unix_now_ms;
@@ -97,7 +98,7 @@ impl IndexManager {
     pub(super) async fn ensure_warm_for_dispatch(
         &self,
         params_drives: &[uffs_mft::platform::DriveLetter],
-        ext_terms: &[String],
+        ext_terms: ExtTerms<'_>,
     ) {
         // ── Phase 1: read-lock detection (fast path) ───────────
         // See [`Self::promote_plan`] — the same computation also
@@ -480,7 +481,7 @@ impl IndexManager {
     pub(crate) async fn promote_plan(
         &self,
         params_drives: &[uffs_mft::platform::DriveLetter],
-        ext_terms: &[String],
+        ext_terms: ExtTerms<'_>,
     ) -> Vec<uffs_mft::platform::DriveLetter> {
         let guard = self.index.read().await;
         guard
@@ -509,7 +510,7 @@ impl IndexManager {
         let mut effective = params.clone();
         effective.populate_canonical_fields();
         let filters = super::search_filters_build::build_search_filters(&effective);
-        self.promote_plan(&effective.drives, &filters.extensions)
+        self.promote_plan(&effective.drives, filters.ext_terms())
             .await
     }
 
@@ -534,19 +535,19 @@ impl IndexManager {
     ///   load surfaces any real corruption).
     fn bloom_pre_check_should_promote(
         shard: &crate::cache::shard::ShardEntry,
-        ext_terms: &[String],
+        ext_terms: ExtTerms<'_>,
     ) -> bool {
         if ext_terms.is_empty() {
             return true;
         }
-        let Some(parked) = shard.parked_body() else {
+        // The bloom is a snapshot; the names journaled since it was taken
+        // are asked too (`ShardEntry::parked_decision`).
+        let Some(decision) = shard.parked_decision(ext_terms) else {
             // Cold shard, or Parked with no parked_body (legacy /
             // defensive).  No bloom available to query → must
             // promote so the full search runs against fresh data.
             return true;
         };
-        let decision =
-            uffs_core::search::bloom_skip::decide_for_ext_filter(Some(&parked.bloom), ext_terms);
         let matched = decision.keep();
         tracing::debug!(
             target: "shard.bloom.decision",

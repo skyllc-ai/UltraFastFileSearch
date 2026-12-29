@@ -298,28 +298,19 @@ impl PipelineContext {
         // Optional sccache integration (massive win in CI and on
         // developer machines).
         //
-        // As of Phase 3 of dev-flow-implementation-plan.md § 2.1, the
-        // CARGO_INCREMENTAL=0 ↔ rustc-wrapper=sccache pairing is enforced
-        // in `.cargo/config.toml` directly (`build.incremental = false` +
-        // `build.rustc-wrapper = "sccache"`).  `just/shared.just` no
-        // longer exports CARGO_INCREMENTAL, so the old drift that caused
-        // v0.5.71's Bug B cannot recur: there is now one source of truth
-        // and env vars only override when explicitly set (e.g. CI, which
-        // sets both to empty/0 to disable sccache on GHA runners).
-        //
-        // Consequence here: the pipeline only needs to set RUSTC_WRAPPER
-        // for its subprocesses (e.g. `git`, whose pre-push hook shells
-        // out to cargo — we still inject the wrapper explicitly because
-        // git itself reads no Cargo config).
+        // `.cargo/config.toml` sets `build.incremental = false` and names
+        // no wrapper (a checked-in wrapper has to exist wherever the
+        // repository is built; see the comment there).  The pipeline opts
+        // in for its own subprocesses when sccache works on this machine.
         let disable_sccache = cli.no_sccache || validation_command;
         let sccache_available = !disable_sccache && sccache_is_functional();
         if sccache_available {
             global_env.push(("RUSTC_WRAPPER".into(), "sccache".into()));
         } else {
-            // Always clear RUSTC_WRAPPER when sccache is unavailable —
-            // .cargo/config.toml hard-codes `build.rustc-wrapper = "sccache"`,
-            // so subprocesses would otherwise inherit a broken wrapper and
-            // every cargo invocation (even `cargo clean`) would die with
+            // Clear RUSTC_WRAPPER when sccache is unavailable: the
+            // developer's environment may name it, and subprocesses would
+            // inherit a broken wrapper, so every cargo invocation (even
+            // `cargo clean`) would die with
             // "sccache rustc -vV: Operation not permitted".
             global_env.push(("RUSTC_WRAPPER".into(), String::new()));
         }

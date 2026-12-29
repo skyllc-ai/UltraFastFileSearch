@@ -13,10 +13,12 @@
 // public API of `from_cli_args` has a stable, canonically-named typed
 // error.  Phase 5d migration: see the type's doc-comment in
 // `cli_args_helpers.rs` for the full rationale.
-pub use super::cli_args_helpers::CliArgsError as Error;
+use uffs_mft::platform::extensions_of_name_pattern;
+
+pub use super::cli_args_helpers::{CliArgsError as Error, END_OF_OPTIONS, split_end_of_options};
 use super::cli_args_helpers::{
-    CliArgsError, drives_csv, extract_extensions_from_regex, flag_val, is_pure_ext_glob, non_empty,
-    parse_bool, parse_i32, parse_size, parse_u16, parse_u32, parse_u64,
+    CliArgsError, ExcludeAlternatives, PATTERN_ARGUMENT, drives_csv, flag_val, non_empty,
+    parse_bool, parse_i32, parse_size, parse_u16, parse_u32, parse_u64, without_shell_quotes,
 };
 use super::{SearchFilterMode, SearchParams, SearchResponseMode};
 
@@ -41,12 +43,13 @@ impl SearchParams {
     )]
     pub fn from_cli_args(args: &[String]) -> Result<Self, CliArgsError> {
         let mut raw = RawCliArgs::default();
-        let mut iter = args.iter().cloned().peekable();
+        let (options, operands) = split_end_of_options(args);
+        let mut iter = options.iter().cloned().peekable();
 
         while let Some(arg) = iter.next() {
             let flag = arg.split('=').next().unwrap_or(&arg);
             match flag {
-                "--verbose" | "-v" | "--no-bitmap" | "--debug-tree" => {}
+                "--verbose" | "-v" => {}
                 "--files-only" => raw.files_only = true,
                 "--dirs-only" => raw.dirs_only = true,
                 "--hide-system" => raw.hide_system = true,
@@ -155,7 +158,6 @@ impl SearchParams {
                 }
                 "--pos" => raw.pos = flag_val(&arg, "--pos", &mut iter)?,
                 "--neg" => raw.neg = flag_val(&arg, "--neg", &mut iter)?,
-                "--query-mode" => raw.query_mode = flag_val(&arg, "--query-mode", &mut iter)?,
                 "--limit" | "-n" => raw.limit = parse_u32(flag, &flag_val(&arg, flag, &mut iter)?)?,
                 "--tz-offset" => {
                     raw.tz_offset = Some(parse_i32(
@@ -269,23 +271,20 @@ impl SearchParams {
                         &flag_val(&arg, "--max-bulkiness", &mut iter)?,
                     )?);
                 }
-                "--chaos-seed" | "--reserved-allocated" => {
-                    let _ignored: String = flag_val(&arg, flag, &mut iter)?;
-                }
                 other => {
                     if other.starts_with('-') {
                         return Err(CliArgsError::UnknownFlag {
                             flag: other.to_owned(),
                         });
                     }
-                    if raw.pattern.is_some() {
-                        return Err(CliArgsError::UnexpectedArgument {
-                            arg: other.to_owned(),
-                        });
-                    }
-                    raw.pattern = Some(arg);
+                    raw.set_pattern(arg)?;
                 }
             }
+        }
+        // After `--` every token is an operand, even one that starts with
+        // `-`: `uffs -- -draft*` searches for names beginning `-draft`.
+        for operand in operands {
+            raw.set_pattern(operand.clone())?;
         }
 
         raw.into_search_params()
@@ -384,7 +383,6 @@ struct RawCliArgs {
     header: Option<bool>,
     pos: String,
     neg: String,
-    query_mode: String,
     tz_offset: Option<i32>,
     agg: Vec<String>,
     facet: Vec<String>,
@@ -397,6 +395,20 @@ struct RawCliArgs {
 }
 
 impl RawCliArgs {
+    /// Record the search pattern (the one operand a search takes).
+    ///
+    /// # Errors
+    ///
+    /// [`CliArgsError::UnexpectedArgument`] when a pattern was already given;
+    /// [`CliArgsError::SingleQuoted`] when it still has its single quotes.
+    fn set_pattern(&mut self, operand: String) -> Result<(), CliArgsError> {
+        if self.pattern.is_some() {
+            return Err(CliArgsError::UnexpectedArgument { arg: operand });
+        }
+        self.pattern = Some(without_shell_quotes(PATTERN_ARGUMENT, operand)?);
+        Ok(())
+    }
+
     /// Convert raw CLI values into a fully-populated [`SearchParams`],
     /// performing all sugar expansion.
     #[expect(clippy::too_many_lines, reason = "sugar expansion for 60+ flags")]
@@ -410,13 +422,11 @@ impl RawCliArgs {
             .or_else(|| self.contains.take().map(|needle| format!("*{needle}*")))
             .unwrap_or_else(|| "*".to_owned());
 
-        // ── --not-contains → merge into --exclude ──────────────────
-        let exclude = match (self.exclude.take(), self.not_contains.take()) {
-            (Some(ex), Some(nc)) => Some(format!("{ex},*{nc}*")),
-            (Some(ex), None) => Some(ex),
-            (None, Some(nc)) => Some(format!("*{nc}*")),
-            (None, None) => None,
-        };
+        // ── --not-contains → one more --exclude alternative ────────
+        let exclude = ExcludeAlternatives::default()
+            .with(self.exclude.take())
+            .with(self.not_contains.take().map(|needle| format!("*{needle}*")))
+            .into_pattern();
 
         // ── Scope prefixes: path:/dir:/file:/<letter>: ─────────────
         //
@@ -485,70 +495,30 @@ impl RawCliArgs {
         let case_sensitive =
             self.case || (self.smart_case && pattern.chars().any(char::is_uppercase));
 
-        // ── Ext-pattern sugar: `*.<ext>` → pattern="*" + ext=<ext> ──
+        // ── Extension pattern: `*.<ext>`, `>.*\.(a|b)$` → `*` + ext ──
         //
-        // Restores the fast path that the old fat-CLI used: a bare
-        // `*.<ext>` query becomes semantically identical to
-        // `* --ext <ext>`, which routes through the daemon's
-        // `ExtensionIndex` (O(K) iteration over matching records)
-        // instead of the trigram+glob path (O(candidates) with
-        // per-record glob match and name-fold).
-        //
-        // Guards:
-        // - `match_path` off: `path:*.dll` scans full paths, not names.
-        // - `case_sensitive` off: `--case *.DLL` would return zero results
-        //   today (no files have literal uppercase extensions on NTFS), but the
-        //   ext index is case-folded and would return all .dll files.  Preserve
-        //   the stricter semantic.
-        // - `self.ext` is `None`: don't clobber an explicit `--ext`.
-        // - `is_pure_ext_glob`: only `*.<alnum+_>+` shapes are safe to promote;
-        //   `*.tar.gz`, `*.[ch]`, etc. stay on trigram.
+        // Such a pattern is answered from the daemon's extension index
+        // (the records with that extension) instead of a match against
+        // every name: `>.*\.(jpg|png|heic)$` on a 3.5 M-record drive drops
+        // from ~298 ms to ~95 ms.  `ext_from_name_pattern` tells the daemon
+        // the list stands for a pattern, so the file named exactly `.<ext>`
+        // is returned too.  Which patterns qualify, and why not under
+        // `--case`, a path pattern or an explicit `--ext`:
+        // `uffs_mft::platform::ext_pattern`.
         //
         // Mirrored at dispatch time by
-        // `uffs_core::search::backend::search_index` as a safety net for
+        // `uffs_core::search::dispatch::apply_dispatch_safety_nets` for
         // direct JSON-RPC `search` callers that skip this parser.
-        if !match_path && !case_sensitive && self.ext.is_none() && is_pure_ext_glob(&pattern) {
-            let ext = pattern
-                .strip_prefix("*.")
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            self.ext = Some(ext);
-            // Reuse the existing `String` allocation instead of
-            // `pattern = "*".to_owned()` (which would heap-allocate a
-            // fresh `String`).  Satisfies `clippy::assigning_clones`.
-            pattern.clear();
-            pattern.push('*');
-        }
-
-        // ── Regex ext-alternation sugar: `>.*\.(a|b|c)$` → `*` + ext=a,b,c ─
-        //
-        // Mirror of the ext-glob promotion above for the regex shape.
-        // Routes patterns like `>.*\.(jpg|png|heic)$` through the
-        // `ExtensionIndex` fast path instead of a full-scan regex
-        // compile → per-record match.  On a 3.5 M-record C: drive
-        // this drops `>.*\.(jpg|png|heic)$` from ~298 ms to ~95 ms —
-        // matching the equivalent `--ext jpg,png,heic` glob path.
-        //
-        // Guards match the ext-glob rule: not `match_path`, not
-        // `case_sensitive`, and `--ext` not set by the user.  See
-        // `extract_extensions_from_regex` for the acceptance matrix —
-        // it **requires** a trailing `$` anchor so the rewrite is
-        // semantically lossless (without `$` the regex matches
-        // `.jpg` anywhere in the name, which the ext-index cannot
-        // replicate).
-        //
-        // Mirrored at dispatch time by
-        // `uffs_core::search::dispatch::apply_dispatch_safety_nets`
-        // (rewrite #3) as a safety net for direct JSON-RPC `search`
-        // callers that skip this parser.
+        let mut ext_from_name_pattern = false;
         if !match_path
             && !case_sensitive
             && self.ext.is_none()
-            && let Some(exts) = extract_extensions_from_regex(&pattern)
+            && let Some(exts) = extensions_of_name_pattern(&pattern)
         {
-            // `--ext` takes the normalised CSV form expected by
-            // `SearchFilters::from_params` (see `ext_filter.split(',')`).
+            // The comma-separated form `SearchFilters::from_params` reads.
             self.ext = Some(exts.join(","));
+            ext_from_name_pattern = true;
+            // Reuse the `String` allocation (`clippy::assigning_clones`).
             pattern.clear();
             pattern.push('*');
         }
@@ -665,7 +635,7 @@ impl RawCliArgs {
             // Core
             pattern,
             case_sensitive,
-            whole_word: false,
+            whole_word: self.word,
             match_path,
             // Sort
             sort: self.sort,
@@ -696,6 +666,7 @@ impl RawCliArgs {
             // Attribute / extension / exclude
             attr: self.attr,
             ext: self.ext,
+            ext_from_name_pattern,
             exclude,
             path_contains: self.in_path,
             path_excludes: self.path_excludes,
@@ -784,3 +755,7 @@ impl RawCliArgs {
         Ok(params)
     }
 }
+
+#[cfg(test)]
+#[path = "cli_args_tests.rs"]
+mod tests;

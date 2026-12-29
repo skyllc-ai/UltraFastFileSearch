@@ -4,13 +4,7 @@ This page walks you from zero to productive in five minutes.  By the
 end you will have searched your filesystem, filtered results, and
 understood what the output means.
 
-> **See also:** [Installation](installation.md) ·
-> [CLI Overview](cli-overview.md) · [Daemon](daemon.md) ·
-> [Concepts](concepts.md)
-
----
-
-## 1  Your First Search
+## 1. Your First Search
 
 ### Windows (live NTFS drives)
 
@@ -31,35 +25,40 @@ Point `--data-dir` at a directory containing MFT captures organised
 in `drive_c/`, `drive_d/`, etc.  See [Cache & Data Sources](cache-and-data.md)
 for how to set this up.
 
-> **First search is slow (~7 s warm cache, or ~66 s cold).** The daemon
-> is loading the MFT into memory.  Every search after that completes in
-> ~200 ms end-to-end (~150 ms daemon-side for 25.9M records).
+> **First search is slow (on the test machine: ~7 s with a warm cache,
+> or ~66 s cold).** The daemon is loading the MFT into memory.  Every
+> search after that completed in ~200 ms end-to-end on that machine
+> (~150 ms daemon-side for 25.9M records).
 
----
+## 2. Understanding the Output
 
-## 2  Understanding the Output
+Each row is one file or directory.  In a terminal the results are an
+aligned table; piped, redirected or written with `--out` they are CSV,
+with every standard column unless you name the ones you want with
+`--columns`:
 
-UFFS prints CSV by default.  Each row is one file or directory:
+```bash
+uffs "*.txt" --columns name,size,modified,path
+```
 
 ```
-Name,Size,Modified,Path
-notes.txt,1234,2026-04-01 09:15:32,C:\Users\me\Documents\notes.txt
-readme.txt,567,2026-03-28 14:22:01,C:\Projects\readme.txt
+"Name","Size","Last Written","Path"
+
+"notes.txt",1234,2026-04-01 09:15:32,"C:\Users\me\Documents\notes.txt"
+"readme.txt",567,2026-03-28 14:22:01,"C:\Projects\readme.txt"
 ```
 
 | Column | What it shows |
 |--------|--------------|
 | **Name** | Filename with extension |
 | **Size** | Logical file size in bytes |
-| **Modified** | Last modification timestamp |
+| **Last Written** (`modified`) | Last modification timestamp, in local time |
 | **Path** | Full path including drive letter |
 
 You can change which columns appear, switch to JSON or table format,
 and redirect output to a file.  See [Output Formats](output-formats.md).
 
----
-
-## 3  Narrowing Results
+## 3. Narrowing Results
 
 Bare searches return a lot of results.  Add filters to focus:
 
@@ -77,10 +76,10 @@ uffs "*.txt" --min-size 1MB
 uffs "*.txt" --files-only --newer 7d --min-size 1MB
 
 # Sort by size, largest first
-uffs "*.txt" --sort size
+uffs "*.txt" --sort -size
 
 # Limit to top 20
-uffs "*.txt" --sort size --limit 20
+uffs "*.txt" --sort -size --limit 20
 ```
 
 Filters are applied server-side in the daemon — adding more filters
@@ -89,16 +88,14 @@ makes searches *faster*, not slower, because less data is returned.
 > **Full filter reference:** [Filters](filters.md) — 40+ filters across
 > size, date, extension, type, attributes, path, and tree metrics.
 
----
-
-## 4  The Daemon
+## 4. The Daemon
 
 You may have noticed: the first search took several seconds, but the
 second one was instant.  That is the daemon.
 
 ```
 ┌─────────┐        IPC socket        ┌─────────────┐
-│ uffs CLI ├──────────────────────────┤ uffs-daemon  │
+│ uffs CLI ├──────────────────────────┤ uffsd        │
 │          │   JSON-RPC over Unix     │  (in-memory  │
 └─────────┘   domain socket (Mac)     │   MFT index) │
               named pipe (Windows)    └─────────────┘
@@ -106,7 +103,8 @@ second one was instant.  That is the daemon.
 
 - The daemon **starts automatically** on your first search.
 - It loads the MFT once and holds it in memory.
-- Every subsequent search completes in ~200 ms end-to-end.
+- Every subsequent search completed in ~200 ms end-to-end on the test
+  machine.
 - Multiple CLI and TUI sessions share the same daemon.
 - It retires automatically after being idle.
 
@@ -116,6 +114,23 @@ Check its status:
 uffs --daemon status
 ```
 
+## 5. Recipes
+
+These recipes are organised by the workflows people use file search
+tools for most often.
+
+### Quick Find: "I know roughly what it is called"
+
+The #1 reason people use file search.
+
+```bash
+uffs invoice                                    # Names containing "invoice"
+uffs '*.pdf'                                    # All PDFs across every drive
+uffs 'dir:node_modules'                         # Directories whose name contains node_modules
+uffs --contains report                          # Names containing "report"
+uffs '*.docx' --drive C --in-path '*\users\*'   # Word docs on C: under a Users folder
+uffs --begins-with IMG --ext pictures           # Photos starting with IMG
+```
 
 ### Filter by Type / Date / Size
 
@@ -123,47 +138,47 @@ uffs --daemon status
 
 ```bash
 uffs '*' --ext pictures --min-size 1MB          # Images over 1 MB
-uffs '*' --ext executables --sort size          # Executables ranked by size
+uffs '*' --ext executables --sort -size         # Executables ranked by size
 uffs '*' --type code --newer 7d                 # Source code modified this week
 uffs '*' --type video --min-size 100MB          # Large videos
 uffs '*.pdf' --newer 7d --files-only            # Recent PDFs
-uffs '*' --newer-accessed 24h --files-only      # Files opened today
+uffs '*' --newer-accessed 24h --files-only      # Files opened in the last 24 hours
 uffs '*' --month jan,feb --ext documents        # Docs from January & February
-uffs '*' --ext config --in-path '*projects*'    # Config files in project trees
+uffs '*' --type config --in-path '*projects*'   # Config files in project trees
 ```
 
-### Triage & Cleanup
+### Triage and Cleanup
 
 Storage management — the hidden killer feature.
 
 ```bash
 # ── Storage hogs ──────────────────────────────────────────
-uffs '*' --files-only --sort size --limit 20    # Top 20 largest files
+uffs '*' --files-only --sort -size --limit 20   # Top 20 largest files
 uffs '*' --files-only --min-size 1GB            # Files over 1 GB
-uffs '*' --dirs-only --sort treesize --limit 20 # Biggest directory subtrees
-uffs '*' --files-only --min-bulkiness 500 --sort bulkiness # Wasteful allocations
+uffs '*' --dirs-only --sort -treesize --limit 20 # Biggest directory subtrees
+uffs '*' --files-only --min-bulkiness 500 --sort -bulkiness # Wasteful allocations
 
 # ── Stale content ─────────────────────────────────────────
 uffs '*' --ext archives --older 730d            # Archives over 2 years old
 uffs '*' --files-only --older 365d --min-size 100MB # Old large files
-uffs '*.tmp' --older 30d --sort size            # Old temp files
+uffs '*.tmp' --older 30d --sort -size           # Old temp files
 
 # ── Empty / broken structures ─────────────────────────────
-uffs '*' --dirs-only --max-descendants 0        # Empty directories
+uffs '*' --dirs-only --max-descendants 1        # Empty directories (count 1 = itself)
 uffs '*' --files-only --max-size 0              # Zero-byte files
 
 # ── Path & name problems ─────────────────────────────────
-uffs '*' --files-only --min-path-length 250 --sort pathlength # MAX_PATH risk
-uffs '*' --files-only --min-name-length 100 --sort namelength # Absurdly long names
+uffs '*' --files-only --min-path-length 250 --sort -pathlength # MAX_PATH risk
+uffs '*' --files-only --min-name-length 100 --sort -namelength # Absurdly long names
 ```
 
-### Power Search — Hidden / System / Attribute Files
+### Power Search: Hidden / System / Attribute Files
 
 ```bash
 uffs '*' --attr hidden --files-only             # Hidden files
 uffs '*' --attr hidden,encrypted --files-only   # Hidden + encrypted
-uffs '*' --attr compressed --sort size          # NTFS-compressed files by size
-uffs '*' --attr system --sort sizeondisk        # System files by disk usage
+uffs '*' --attr compressed --sort -size         # NTFS-compressed files by size
+uffs '*' --attr system --sort -sizeondisk       # System files by disk usage
 uffs '*' --sort hidden:desc,name                # Group hidden files first
 ```
 
@@ -176,43 +191,27 @@ uffs '>[0-9]{4}-[0-9]{2}-[0-9]{2}' --ext csv   # Date-stamped CSVs
 
 # ── Project / folder scoping ─────────────────────────────
 uffs '*.rs' --in-path '*projects*'              # Rust files in project dirs
-uffs 'path:*node_modules*package.json'          # package.json in node_modules
+uffs package.json --in-path '*node_modules*'    # package.json in node_modules
 
 # ── Multi-drive & output ─────────────────────────────────
-uffs '*.exe' --drives C,D,E --sort size --limit 10
+uffs '*.exe' --drives C,D,E --sort -size --limit 10
 uffs '*.rs' --format json --limit 5             # NDJSON output
-uffs '*.dll' --columns Name,Size,Path           # Selective columns
+uffs '*.dll' --columns name,size,path           # Selective columns
 uffs '*.txt' --out results.csv                  # Write to file
 ```
 
----
-
-## Next Steps
+## Where to Go Next
 
 | You want to… | Read |
 |--------------|------|
-| Learn all pattern types (glob, regex, literal) | [Search Modes](search-modes.md) |
+| Learn every pattern type (glob, regex, literal) | [Search Modes](search-modes.md) |
 | See every filter in detail | [Filters](filters.md) |
-| Sort by any of 36+ columns | [Sorting](sorting.md) |
-| Get analytics instead of file lists | [Aggregation](aggregation.md) |
-| Understand Size vs SizeOnDisk, Bulkiness | [Concepts](concepts.md) |
+| Sort by any column | [Sorting](sorting.md) |
+| Choose columns, JSON or a table | [Output Formats](output-formats.md) |
+| Get a summary of a whole drive instead of a file list | [Aggregation](aggregation.md) |
+| Understand why sizes differ from Explorer | [Concepts](concepts.md#1-size-vs-size-on-disk) |
 | Manage the daemon | [Daemon](daemon.md) |
-| Connect AI agents via MCP | [MCP Server](mcp.md) |
-
-## 5  Recipes
-
-These recipes are organised by the workflows people use file search
-tools for most often.
-
-### Quick Find — "I know roughly what it is called"
-
-The #1 reason people use file search.
-
-```bash
-uffs invoice                                    # Paths containing "invoice"
-uffs '*.pdf'                                    # All PDFs across every drive
-uffs 'dir:node_modules'                         # Directories named node_modules
-uffs --contains report                          # Names containing "report"
-uffs 'c:/Users/*.docx'                          # Word docs on C: under Users
-uffs --begins-with IMG --ext pictures           # Photos starting with IMG
-```
+| Search offline captures on macOS or Linux | [Cache & Data Sources](cache-and-data.md) |
+| Connect AI agents | [MCP Server](mcp.md) |
+| See measured performance | [Performance](performance.md) |
+| Fix "the daemon will not start" | [Troubleshooting](troubleshooting.md) |

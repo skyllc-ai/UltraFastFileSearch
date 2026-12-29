@@ -579,6 +579,9 @@ async fn hold_unless_warm(
     if changes.is_empty() || idx.is_drive_warm(letter).await {
         return Some(changes);
     }
+    // A parked drive answers "is this extension here" from a bloom taken
+    // when it parked; these names are on the drive and not in it.
+    idx.note_unapplied_changes(letter, &changes).await;
     requeue_front(pending, letter, changes);
     None
 }

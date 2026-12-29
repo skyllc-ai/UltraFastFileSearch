@@ -607,12 +607,18 @@ impl VolumeHandle {
     /// is keyed by drive letter, not by an arbitrary device path), so the
     /// caller must already be running elevated.
     ///
+    /// The handle is opened **without** `FILE_FLAG_OVERLAPPED`, so it has a
+    /// synchronous file pointer and [`Self::raw_handle`] can be read with
+    /// `SetFilePointerEx` + `ReadFile`.  Code outside this crate relies on
+    /// that; a handle from [`Self::open`] gives no such guarantee.
+    ///
     /// # Errors
     ///
-    /// Returns [`MftError::Io`] if `CreateFileW` on `device_path` fails
-    /// (typically `ERROR_ACCESS_DENIED` when the caller is not elevated), or
-    /// if `FSCTL_GET_NTFS_VOLUME_DATA` cannot read the volume descriptor for
-    /// the opened handle.
+    /// Returns [`MftError::InsufficientPrivileges`] if `CreateFileW` on
+    /// `device_path` is refused with access denied (the caller is not
+    /// elevated), [`MftError::VolumeOpen`] if it fails for another reason,
+    /// and [`MftError::NotNtfs`] if `FSCTL_GET_NTFS_VOLUME_DATA` cannot read
+    /// the volume descriptor of the opened handle.
     pub fn open_device_path(device_path: &str, volume: super::DriveLetter) -> Result<Self> {
         let wide_path: Vec<u16> = device_path
             .encode_utf16()
@@ -866,6 +872,13 @@ impl VolumeHandle {
     }
 
     /// Returns the raw Windows handle.
+    ///
+    /// How it may be read depends on how this `VolumeHandle` was opened.
+    /// After [`Self::open`] it can be the Access Broker's handle, which is
+    /// opened with `FILE_FLAG_OVERLAPPED` and has no synchronous file
+    /// pointer: `SetFilePointerEx` + `ReadFile` on it never returns, and
+    /// every read has to carry its offset in an `OVERLAPPED`.  After
+    /// [`Self::open_device_path`] it is a synchronous handle.
     #[must_use]
     pub const fn raw_handle(&self) -> HANDLE {
         self.handle
@@ -892,13 +905,13 @@ impl VolumeHandle {
     /// sufficient and the only option.
     ///
     /// Every other handle gets a **real re-open of the exact original
-    /// path** ([`Self::reopen_path`]) with `FILE_FLAG_OVERLAPPED`. Two
+    /// path** (`reopen_path`) with `FILE_FLAG_OVERLAPPED`. Two
     /// traps that combination avoids:
     ///
     /// - re-deriving `\\.\<letter>:` would silently switch a snapshot-device
     ///   handle ([`Self::open_device_path`]) to the *live* volume — the
     ///   wrong-device class already fixed in `get_mft_extents` /
-    ///   [`Self::open_unbuffered_handle`];
+    ///   `open_unbuffered_handle`;
     /// - `DuplicateHandle` preserves the original open's *synchronous* mode —
     ///   overlapped-ness is a property of the file object fixed at
     ///   `CreateFileW` time, so a duplicate is **not** overlapped and IOCP
@@ -1155,7 +1168,7 @@ impl VolumeHandle {
     ///
     /// Returns [`MftError::Io`] if the overlapped read of the volume handle
     /// fails, and [`MftError::InvalidData`] if decoding the boot-sector
-    /// layout fails.  A short read is reported by [`read_handle_at`] itself,
+    /// layout fails.  A short read is reported by `read_handle_at` itself,
     /// so the 512-byte window is always fully populated on success.
     pub fn read_boot_sector(&self) -> Result<NtfsBootSector> {
         let mut buffer = [0_u8; 512];

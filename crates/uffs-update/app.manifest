@@ -14,19 +14,16 @@
   files in the user's own install dir; it never needs Administrator.
 
   DO NOT write a double hyphen anywhere inside this comment block. XML
-  forbids "- -" (no space) in a comment body, and Windows' side-by-side
-  manifest parser rejects the whole manifest as "Invalid Xml syntax" if it
-  finds one — which is exactly the os error 14001 crash this file once had
-  (the old comment contained the literal CLI flag with two leading dashes).
+  forbids it in a comment body, and the Windows side-by-side manifest parser
+  then rejects the whole manifest ("Invalid Xml syntax"), so the binary does
+  not start: ERROR_SXS_CANT_GEN_ACTCTX (os error 14001). This file once had
+  that defect, a CLI flag quoted with its two leading dashes (#457).
+  `tests/manifests.rs` parses every manifest in the repository to catch it.
 
-  WHY MINIMAL — nothing but `trustInfo`: an earlier, richer version of this
-  manifest (with `<assemblyIdentity>`, a `<compatibility>` supportedOS block,
-  and `<windowsSettings>`) made the cross-compiled `uffs-update.exe` fail to
-  start at all with ERROR_SXS_CANT_GEN_ACTCTX (os error 14001, "side-by-side
-  configuration is incorrect"). `<assemblyIdentity>` in an application manifest
-  makes the loader attempt a side-by-side assembly resolution that can fail;
-  this helper is a plain console binary that needs none of those settings. Keep
-  this file to `trustInfo`-only so there is zero SxS activation-context surface.
+  WHY MINIMAL, nothing but `trustInfo`: this helper is a plain console binary
+  that needs no other setting. The richer manifests of the other binaries
+  (`assemblyIdentity`, `supportedOS`, `windowsSettings`) load fine; they were
+  suspected of the 14001 crash at first (#456) but were not its cause.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">

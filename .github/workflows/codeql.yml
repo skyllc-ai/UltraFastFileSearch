@@ -23,9 +23,9 @@
 #   (bundled with codeql-action v4.35.x) is the current baseline.  Rust
 #   support currently ONLY accepts `build-mode: none` — the CodeQL
 #   bundle includes its own Rust parser / analyzer and resolves crate
-#   metadata without invoking cargo.  Treat failures as informational
-#   on first rollout; the query pack is still maturing, and the check
-#   is NOT wired into branch protection for that reason.
+#   metadata without invoking cargo.  The query pack is still
+#   maturing, so the check is NOT wired into branch protection: a
+#   failed analysis fails the run and is reported, and blocks no merge.
 #
 # Triggers:
 #
@@ -95,30 +95,13 @@ jobs:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-22.04
     timeout-minutes: 20
-    # CodeQL is informational-only on UFFS (Rust support is in public
-    # preview; we do not wire it into branch protection — see the
-    # header comment above for the rationale).  `continue-on-error:
-    # true` codifies that intent at the workflow-engine level:
-    #
-    #   * When the job fails — e.g. because `codeload.github.com`
-    #     returned 429s for the `github/codeql-action` tarball during
-    #     "Set up job", which is structurally un-retryable from inside
-    #     our steps — the workflow-level conclusion remains `success`.
-    #     The job itself still shows ❌ in the PR's check-runs panel
-    #     so genuine analysis failures stay visible (and the Security
-    #     tab continues to receive findings on green runs), but the
-    #     red badge no longer leaks into the workflow conclusion that
-    #     auto-merge / branch protection observe.
-    #
-    #   * Paired with `auto-rerun-transient.yml` (Layer B): that
-    #     watcher fires on every completed run regardless of conclusion
-    #     and reruns the failed jobs once if their logs match transient
-    #     signatures (429 / ECONNRESET / etc.).  So 429-class failures
-    #     are silently retried; only persistent failures stay red.
-    #
-    # Reference: 2026-05-12 PR F (this PR) — auto-rerun-transient
-    # workflow + this continue-on-error flag, landed together.
-    continue-on-error: true
+    # A failed analysis fails the run.  The workflow is not a required
+    # check (Rust support is in public preview, see the header), so a
+    # red run does not block a merge; it is reported like any other:
+    # `auto-rerun-transient.yml` reruns the job once when its log or
+    # annotations show a transient cause (a 429 from
+    # `codeload.github.com` while the action is fetched, for one), and
+    # `ci-failure-notify.yml` files an issue for a failure that stays.
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +121,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           # Rust support (public preview) currently only accepts
@@ -153,6 +136,6 @@ jobs:
           # queries: security-and-quality
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"

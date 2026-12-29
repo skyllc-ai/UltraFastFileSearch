@@ -64,11 +64,12 @@ pub(crate) const EXTRA_BINARY_STEMS: &[&str] = &[
 
 /// Add any [`EXTRA_BINARY_STEMS`] that actually exist in an unmanaged /
 /// dev-build root to that root's binary list, so uninstall sweeps retired and
-/// optional names alongside the current set. `WinGet` roots are left untouched
-/// (managed externally). Read-only stat; mutates only the in-memory report.
+/// optional names alongside the current set. `WinGet` and Homebrew roots are
+/// left untouched (managed externally). Read-only stat; mutates only the
+/// in-memory report.
 pub(crate) fn augment_with_extra_binaries(report: &mut DetectionReport) {
     for root in &mut report.roots {
-        if matches!(root.channel, Channel::WinGet) {
+        if matches!(root.channel, Channel::WinGet | Channel::Homebrew) {
             continue;
         }
         for stem in EXTRA_BINARY_STEMS {
@@ -107,7 +108,8 @@ pub(crate) fn augment_with_path_locations(report: &mut DetectionReport) {
 /// Add each directory in `dirs` that holds a family binary as a root, skipping
 /// any already present (deduplicated by canonical path). The classification
 /// (channel / scope) reuses the primary detection's logic, so a `WinGet` copy
-/// is still delegated and a machine-scope copy is still flagged for elevation.
+/// is still delegated, a Homebrew copy (a link in `<prefix>/bin`) is still left
+/// to Homebrew, and a machine-scope copy is still flagged for elevation.
 fn add_roots_for_dirs(report: &mut DetectionReport, dirs: &[PathBuf]) {
     let mut seen: Vec<PathBuf> = report.roots.iter().map(|root| root.dir.clone()).collect();
     for dir in dirs {
@@ -121,7 +123,7 @@ fn add_roots_for_dirs(report: &mut DetectionReport, dirs: &[PathBuf]) {
         if binaries.is_empty() {
             continue;
         }
-        let (channel, scope) = crate::commands::update::channel::classify(&key);
+        let (channel, scope) = crate::commands::update::channel::classify_root(&key, &binaries);
         report.roots.push(InstallRoot {
             dir: key.clone(),
             channel,
@@ -227,7 +229,10 @@ pub(crate) fn removable_path_dirs(
     report
         .roots
         .iter()
-        .filter(|root| !matches!(root.channel, Channel::WinGet) && !root.binaries.is_empty())
+        .filter(|root| {
+            !matches!(root.channel, Channel::WinGet | Channel::Homebrew)
+                && !root.binaries.is_empty()
+        })
         .map(|root| root.dir.clone())
         .filter(|dir| {
             path_entries.iter().any(|entry| {
@@ -420,5 +425,65 @@ mod tests {
             report.roots.first().expect("a root").binaries.is_empty(),
             "winget roots must not be augmented"
         );
+    }
+
+    #[test]
+    fn homebrew_roots_are_left_untouched() {
+        // A Homebrew root that does hold an optional name (the bundled demo):
+        // it is Homebrew's file, so it is neither listed nor offered for
+        // PATH removal, dedicated to UFFS as the directory is.
+        let dir = std::env::temp_dir().join(format!("uffs-brew-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        std::fs::write(dir.join("uffs"), b"x").expect("the program");
+        std::fs::write(dir.join("uffs-tui"), b"x").expect("the demo");
+        let mut report = DetectionReport {
+            roots: vec![InstallRoot {
+                dir: dir.clone(),
+                channel: Channel::Homebrew,
+                scope: Scope::Unknown,
+                anchored_by: Vec::new(),
+                binaries: vec![crate::commands::update::model::BinaryInfo {
+                    name: "uffs".to_owned(),
+                    version: None,
+                }],
+            }],
+            running: Vec::new(),
+        };
+        augment_with_extra_binaries(&mut report);
+        let names: Vec<&str> = report
+            .roots
+            .first()
+            .expect("a root")
+            .binaries
+            .iter()
+            .map(|bin| bin.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["uffs"], "Homebrew roots must not be augmented");
+        assert!(
+            super::removable_path_dirs(&report, core::slice::from_ref(&dir)).is_empty(),
+            "a Homebrew root is never offered for PATH removal"
+        );
+
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// The PATH scan meets Homebrew's `bin`: a directory of links into the
+    /// keg. It is recorded as a Homebrew root, not as a hand-placed one.
+    #[cfg(unix)]
+    #[test]
+    fn path_scan_sees_a_linked_homebrew_bin_as_homebrew() {
+        let prefix = tempfile::tempdir().expect("a temporary Homebrew prefix");
+        let keg_bin = prefix.path().join("Cellar/uffs/0.6.48/bin");
+        let bin = prefix.path().join("bin");
+        std::fs::create_dir_all(&keg_bin).expect("the keg's bin");
+        std::fs::create_dir_all(&bin).expect("the prefix's bin");
+        std::fs::write(keg_bin.join("uffs"), b"x").expect("the program in the keg");
+        std::os::unix::fs::symlink(keg_bin.join("uffs"), bin.join("uffs"))
+            .expect("the link in the prefix's bin");
+
+        let mut report = DetectionReport::default();
+        super::add_roots_for_dirs(&mut report, core::slice::from_ref(&bin));
+        let root = report.roots.first().expect("the bin is recorded as a root");
+        assert_eq!(root.channel, Channel::Homebrew);
     }
 }

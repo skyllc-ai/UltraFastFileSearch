@@ -1,15 +1,10 @@
-# Concepts — Understanding UFFS Fields
+# Concepts
 
 UFFS exposes several file metrics that go beyond the simple "name and
 size" you see in Windows Explorer.  This page explains what each metric
 means, why it exists, and when to use it.
 
-> **See also:** [Filters](filters.md) · [Sorting](sorting.md) ·
-> [CLI Overview](cli-overview.md) · [Glossary](glossary.md)
-
----
-
-## 1  Size vs Size on Disk
+## 1. Size vs Size on Disk
 
 Every file has two sizes:
 
@@ -52,9 +47,7 @@ Three common situations where Size ≠ Size on Disk:
 - **"How much disk space does this file consume?"** → Size on Disk.
 - **"Find files wasting disk space"** → compare them (see Bulkiness below).
 
----
-
-## 2  Tree Size & Tree Allocated
+## 2. Tree Size and Tree Allocated
 
 These are **directory-only** metrics.  They aggregate the sizes of every
 file in the directory's entire subtree (all descendants, recursively).
@@ -78,20 +71,19 @@ Projects/                     ← Tree Size = 15 MB (sum of all below)
 In this example, the `Projects/` directory has:
 - **Size** = 0 (directories themselves have zero logical size in NTFS)
 - **Tree Size** = 15 MB (1 + 2 + 10 + 2)
-- **Descendants** = 4 files + 2 subdirectories = 6
+- **Descendants** = 8: the 7 entries below it (3 subdirectories and 4
+  files) plus 1 for `Projects/` itself
 
 ### When to use
 
 - **"Which folders use the most disk space?"** →
-  `--dirs-only --sort treesize`
+  `--dirs-only --sort -treesize`
 - **"Find folders over 10 GB"** →
   `--dirs-only --min-treesize 10GB`
 - **"Where is disk space actually allocated?"** →
-  `--dirs-only --sort tree-allocated`
+  `--dirs-only --sort -tree_allocated`
 
----
-
-## 3  Bulkiness (Waste Ratio)
+## 3. Bulkiness (Waste Ratio)
 
 Bulkiness measures how much disk space a file or directory uses
 **relative to its logical size**.  It is expressed as a percentage:
@@ -126,39 +118,34 @@ For **directories**, bulkiness uses the tree metrics:
 ### When to use
 
 - **"Find files wasting the most space"** →
-  `--min-bulkiness 500 --files-only --sort bulkiness`
+  `--min-bulkiness 500 --files-only --sort -bulkiness`
 - **"Find well-compressed files"** →
   `--max-bulkiness 50 --attr compressed`
 - **"Which folders have the worst packing efficiency?"** →
-  `--dirs-only --min-bulkiness 200 --sort bulkiness`
+  `--dirs-only --min-bulkiness 200 --sort -bulkiness`
 
----
+## 4. Descendants
 
-## 4  Descendants (Child Count)
-
-Descendants counts the **direct children** of a directory — both files
-and subdirectories at the immediate level (not recursive).
+Descendants counts **every entry in a directory's whole subtree**, at
+every depth, plus 1 for the directory itself.  Files, subdirectories and
+the files' named data streams (see [§10](#10-alternate-data-streams-ads))
+all count, so a file with one extra stream counts 2.
 
 | Descendants | Meaning |
 |-------------|---------|
-| **0** | Empty directory |
-| **1–10** | Small directory |
-| **1 000+** | Very large directory (may cause Explorer slowdown) |
-
-> Despite the name, "descendants" in UFFS means **immediate children**,
-> not the full recursive subtree.  (Tree Size and Tree Allocated handle
-> the recursive view.)
+| **0** | A file (files have no descendants) |
+| **1** | Empty directory (only the directory itself) |
+| **2–10** | Small directory tree |
+| **1 000+** | Large directory tree |
 
 ### When to use
 
 - **"Find empty directories for cleanup"** →
-  `--dirs-only --max-descendants 0`
+  `--dirs-only --max-descendants 1`
 - **"Find bloated directories"** →
-  `--dirs-only --min-descendants 1000 --sort descendants`
+  `--dirs-only --min-descendants 1000 --sort -descendants`
 
----
-
-## 5  File Type (Semantic Category)
+## 5. File Type (Semantic Category)
 
 UFFS maps file extensions to **24 human-readable categories** so you can
 filter and sort by *what a file is*, not just its extension.
@@ -170,11 +157,11 @@ filter and sort by *what a file is*, not just its extension.
 | `picture` | Images (`.jpg`, `.png`, `.gif`, `.svg`, `.heic`, …) |
 | `video` | Video files (`.mp4`, `.mkv`, `.mov`, `.avi`, …) |
 | `audio` | Sound files (`.mp3`, `.flac`, `.wav`, `.aac`, …) |
-| `archive` | Compressed archives (`.zip`, `.rar`, `.7z`, `.tar`, …) |
+| `archive` | Compressed archives (`.zip`, `.rar`, `.7z`, `.tar`, `.iso`, …) |
 | `executable` | Runnable programs (`.exe`, `.msi`, `.bat`, `.cmd`, …) |
 | `database` | Data stores (`.db`, `.sqlite`, `.sql`, `.mdf`, …) |
 | `config` | Configuration (`.json`, `.yaml`, `.toml`, `.xml`, `.ini`, …) |
-| `disk` | Disk images (`.iso`, `.vmdk`, `.vhd`, `.img`, …) |
+| `disk` | Disk images (`.vmdk`, `.vhd`, `.img`, `.dmg`, …; `.iso` counts as `archive`) |
 | `system` | OS internals (`.sys`, `.dll`, `.drv`, `.ocx`, …) |
 | `web` | Web files (`.html`, `.css`, `.jsx`, `.vue`, `.wasm`, …) |
 | `script` | Shell scripts (`.sh`, `.bash`, `.lua`, `.pl`, …) |
@@ -191,9 +178,7 @@ The full list of all 24 categories and their extensions is in
 - **"Find all images"** → `--type picture`
 - **"Sort by file type, then by size"** → `--sort type,size`
 
----
-
-## 6  NTFS Attributes (File Flags)
+## 6. NTFS Attributes (File Flags)
 
 Every file and directory on an NTFS volume carries a set of **boolean
 flags** that describe its properties.  These are set by Windows and
@@ -225,9 +210,7 @@ applications — they are metadata *about* the file, not the file's content.
 - **"Find symlinks and junctions"** → `--attr reparse`
 - **"Sort by hidden status"** → `--sort hidden:desc` (hidden first)
 
----
-
-## 7  Timestamps
+## 7. Timestamps
 
 NTFS stores three timestamps per file, all recorded to 100-nanosecond
 precision:
@@ -255,14 +238,12 @@ precision:
 - **"Find newly downloaded/installed files"** → `--newer-created 7d`
 - **"Find files not touched in years"** → `--older 730d`
 
----
-
-## 8  Name Length & Path Length
+## 8. Name Length and Path Length
 
 | Metric | What it counts |
 |--------|---------------|
 | **Name Length** | Characters in the filename only (e.g. `report.pdf` = 10) |
-| **Path Length** | Characters in the full path (e.g. `C:\Users\me\report.pdf` = 25) |
+| **Path Length** | Characters in the full path (e.g. `C:\Users\me\report.pdf` = 22) |
 
 ### Why it matters
 
@@ -279,9 +260,7 @@ scripts, and backup tools break on paths longer than 260.
 - **"Find short 8.3-style filenames"** →
   `--max-name-length 12`
 
----
-
-## 9  Month-of-Year
+## 9. Month-of-Year
 
 The month filter lets you select files by the **calendar month** of their
 last modification, regardless of year.  This is useful for seasonal or
@@ -298,9 +277,7 @@ uffs '*' --month Q4
 > The month is extracted from the Modified timestamp.  A file modified on
 > 2023-01-15 and another modified on 2026-01-03 both match `--month jan`.
 
----
-
-## 10  Alternate Data Streams (ADS)
+## 10. Alternate Data Streams (ADS)
 
 NTFS allows files to have multiple named data streams.  The default
 (unnamed) stream is what you see as the file's content.  Named streams
@@ -316,21 +293,19 @@ Common uses:
 
 ### In UFFS
 
-By default, UFFS indexes only the primary (unnamed) stream.  Use
-`--full` mode to include extension records that contain ADS entries.
-Use `--hide-ads` to exclude ADS entries from results.
+UFFS indexes named streams too.  Each one appears in the results as its
+own entry, named `file:stream` (for example
+`setup.exe:Zone.Identifier`).  Use `--hide-ads` to leave them out.
 
 ```bash
-# Show all ADS entries
-uffs '*' --full
+# Find downloaded-file markers
+uffs '*Zone.Identifier'
 
-# Hide ADS entries
-uffs '*' --full --hide-ads
+# Search without ADS entries
+uffs '*.exe' --hide-ads
 ```
 
----
-
-## 11  The MFT — How UFFS Reads Your Files
+## 11. The MFT: How UFFS Reads Your Files
 
 The Master File Table is a flat database at the start of every NTFS
 volume.  Each 1 KB record contains a file's metadata — name, parent
@@ -355,8 +330,6 @@ The MFT contains everything UFFS needs except two things:
 
 > **Deep dive:** [Cache & Data Sources](cache-and-data.md)
 
----
-
 ## Quick Comparison Table
 
 | Metric | Applies to | What it answers |
@@ -366,10 +339,15 @@ The MFT contains everything UFFS needs except two things:
 | Tree Size | Directories | "How much content is in this folder tree?" |
 | Tree Allocated | Directories | "How much drive space does this folder tree consume?" |
 | Bulkiness | Both | "How efficiently is space used? (waste ratio)" |
-| Descendants | Directories | "How many items are directly inside?" |
+| Descendants | Directories | "How many entries are in this folder tree?" |
 | Type | Both | "What kind of file is this?" |
 | Attributes | Both | "What flags does NTFS set on this?" |
 | Name Length | Both | "How long is the filename?" |
 | Path Length | Both | "How long is the full path?" |
 
-> **Full terminology reference:** [Glossary](glossary.md)
+## See also
+
+- [Filters](filters.md): narrow results by size, date, type, attributes and more
+- [Sorting](sorting.md): sort columns and multi-tier sorts
+- [CLI Overview](cli-overview.md): every flag and command at a glance
+- [Glossary](glossary.md): the terms the chapters use

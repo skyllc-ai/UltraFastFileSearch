@@ -205,6 +205,17 @@ fn folded_writer_matches_serializing_a_folded_copy() {
         index.delta.is_some(),
         "writing must not touch the live index"
     );
+
+    // The fixture's bloom was built before `qux` was created.  The file
+    // must not carry that bloom: a reload would skip the drive for it.
+    let (loaded, _tri_ms) = deserialize_compact(&direct, uffs_mft::platform::DriveLetter::T)
+        .unwrap_or_else(|err| panic!("the direct write must load, got: {err}"));
+    let bloom = loaded.bloom.as_ref().expect("the file carries a bloom");
+    let mut fold_buf = Vec::new();
+    assert!(
+        bloom.contains(loaded.fold.fold_into("qux", &mut fold_buf).as_bytes()),
+        "the written bloom holds the record the journal created"
+    );
 }
 
 /// The cache writers append a decompressed-size trailer after the zstd frame

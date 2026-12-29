@@ -22,7 +22,7 @@ use crate::schemas::{SearchOutput, SearchRowOutput};
 /// becomes `uffs_aggregate` (duplicates, `by_extension`, etc.).  Keeping the
 /// cap low also avoids exceeding host tool-result size limits (Claude Code
 /// rejects results > ~200 KB).
-const HARD_CAP: u32 = 100;
+pub(crate) const HARD_CAP: u32 = 100;
 
 /// Maximum number of `resource_link` entries emitted in the response.
 ///
@@ -51,7 +51,8 @@ pub(crate) struct SearchArgs {
     /// Case-sensitive matching (default: false).
     #[serde(default)]
     pub case_sensitive: bool,
-    /// Whole-word matching (default: false).
+    /// The whole file name must match the pattern, not just contain it
+    /// (default: false).
     #[serde(default)]
     pub whole_word: bool,
     /// Match pattern against the full path instead of the file name.

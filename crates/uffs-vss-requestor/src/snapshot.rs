@@ -22,7 +22,7 @@ pub(crate) struct VssSnapshotSession {
 /// Everything about a created snapshot the Broker needs to hand off a
 /// read lease: identifiers for cleanup/diagnostics, the device path a
 /// [`super`]-level consumer would open, and the creation time.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SnapshotDescriptor {
     /// The snapshot set's GUID, canonical `{...}` string form.
     pub(crate) snapshot_set_id: String,

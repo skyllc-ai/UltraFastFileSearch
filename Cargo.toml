@@ -68,7 +68,7 @@ members = [
 # Workspace Package Metadata (inherited by all crates)
 # ─────────────────────────────────────────────────────────────────────────────
 [workspace.package]
-version = "0.6.47"
+version = "0.6.48"
 edition = "2024"
 # No `rust-version` claim: the workspace is structurally nightly-only.
 # `crates/uffs-polars` enables `polars/nightly` unconditionally, which
@@ -134,16 +134,16 @@ publish = false
 # proposed-plan output for 12 days because `release-plz update`
 # failed at `cargo package` with this very error.  See
 # `release-automation-baseline.md` §10 for the diagnostic trail.
-uffs-polars = { path = "crates/uffs-polars", version = "0.6.47" }
-uffs-security = { path = "crates/uffs-security", version = "0.6.47" }
-uffs-text = { path = "crates/uffs-text", version = "0.6.47" }
-uffs-time = { path = "crates/uffs-time", version = "0.6.47" }
-uffs-version = { path = "crates/uffs-version", version = "0.6.47" }
-uffs-statusfmt = { path = "crates/uffs-statusfmt", version = "0.6.47" }
-uffs-mft = { path = "crates/uffs-mft", version = "0.6.47" }
-uffs-format = { path = "crates/uffs-format", version = "0.6.47" }
-uffs-core = { path = "crates/uffs-core", version = "0.6.47" }
-uffs-client = { path = "crates/uffs-client", version = "0.6.47" }
+uffs-polars = { path = "crates/uffs-polars", version = "0.6.48" }
+uffs-security = { path = "crates/uffs-security", version = "0.6.48" }
+uffs-text = { path = "crates/uffs-text", version = "0.6.48" }
+uffs-time = { path = "crates/uffs-time", version = "0.6.48" }
+uffs-version = { path = "crates/uffs-version", version = "0.6.48" }
+uffs-statusfmt = { path = "crates/uffs-statusfmt", version = "0.6.48" }
+uffs-mft = { path = "crates/uffs-mft", version = "0.6.48" }
+uffs-format = { path = "crates/uffs-format", version = "0.6.48" }
+uffs-core = { path = "crates/uffs-core", version = "0.6.48" }
+uffs-client = { path = "crates/uffs-client", version = "0.6.48" }
 # `uffs-broker-protocol` carries the wire-protocol types shared between
 # `uffs-broker` (the elevated handle vendor, Windows-only binary) and
 # `uffs-daemon::broker_client` (the handle consumer).  Pure-logic
@@ -152,20 +152,20 @@ uffs-client = { path = "crates/uffs-client", version = "0.6.47" }
 # wire-format byte literals.  Also holds the VSS `HRESULT` retry table
 # (`vss_hresult`) shared by `uffs-vss-requestor` and uffs-products'
 # Content Coordinator.
-uffs-broker-protocol = { path = "crates/uffs-broker-protocol", version = "0.6.47" }
+uffs-broker-protocol = { path = "crates/uffs-broker-protocol", version = "0.6.48" }
 # `uffs-winsvc` — native Windows service control (SCM query/start/stop) +
 # the non-connecting broker-pipe readiness probe.  Layer-0 leaf: its only
 # dependency is the `windows` crate (windows-target), with non-Windows
 # stubs so cross-platform consumers (uffs-update, uffs-cli) compile.
 # Single source of truth for the `sc`/SCM mechanics previously duplicated
 # across uffs-broker, uffs-update, and uffs-cli.
-uffs-winsvc = { path = "crates/uffs-winsvc", version = "0.6.47" }
+uffs-winsvc = { path = "crates/uffs-winsvc", version = "0.6.48" }
 # `uffs-fetch` — hardened release-asset transport (blocking reqwest +
 # rustls with retry/timeout/byte-cap, plus `SHA256SUMS` verification),
 # extracted from `uffs-update` as a small public lib so external products
 # can reuse it. Cross-platform pure-logic leaf; keeps the HTTP/TLS stack
 # out of the lean `uffs` CLI exactly as before.
-uffs-fetch = { path = "crates/uffs-fetch", version = "0.6.47" }
+uffs-fetch = { path = "crates/uffs-fetch", version = "0.6.48" }
 # NOTE: no `uffs-broker` workspace dependency alias on purpose —
 # `uffs-broker` is a binary-only crate (the only `[lib]` it carries is
 # this protocol module's now-extracted sibling); no other workspace
@@ -185,7 +185,7 @@ uffs-fetch = { path = "crates/uffs-fetch", version = "0.6.47" }
 # via `tokio::net`.  Crates that actually use `tokio::net` (uffs-daemon,
 # uffs-mcp, and the `async` feature of uffs-client) re-enable `net`
 # explicitly in their own Cargo.toml via `features = ["net"]`.
-tokio = { version = "1.54.1", default-features = false, features = [
+tokio = { version = "1.55.1", default-features = false, features = [
   "io-util",
   "macros",
   "rt",
@@ -201,7 +201,7 @@ tokio = { version = "1.54.1", default-features = false, features = [
 futures = "0.3.34"
 
 # ───── Windows APIs (Windows only) ─────
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
@@ -240,26 +240,33 @@ windows = { version = "0.62.2", features = [
 winresource = "0.1.34"
 
 # ───── Serialization ─────
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 # Phase 6 of memory-tiering: parse `daemon.toml` for per-drive
 # tier overrides + adaptive-TTL knobs in `uffs-daemon::config`.
 # Pinned to v1.1.2 to match the supply-chain exemption already on
 # the transitive copy pulled by other deps; no new vet entry needed.
-toml = "1.2.1"
+toml = "1.2.3"
 
 # ───── Data Structures ─────
-bitflags = "2.13.2"
+bitflags = "2.13.3"
 bytemuck = { version = "1.25.2", features = ["derive"] }
-smallvec = "1.16.5"
-zerocopy = { version = "0.8.63", features = ["derive"] }
+# HOLD on the 1.x line (2026-12-29). smallvec 2.0.0 (published 2026-12-25) was
+# read in full for this refresh: `Splice` has public `drain` and `replacement`
+# fields and `Drain` is covariant in the item type, so `mem::replace` on the
+# field writes short-lived references into the vector from safe code (Miri:
+# dangling reference). Nothing here calls `splice`, but a crate with a known
+# soundness defect does not get a safe-to-deploy audit. Move to 2.x when a
+# release makes those fields private again.
+smallvec = "1.16.7"
+zerocopy = { version = "0.8.66", features = ["derive"] }
 
 # ───── Error Handling ─────
-thiserror = "2.0.21"
-anyhow = "1.0.104"
+thiserror = "2.0.27"
+anyhow = "1.0.105"
 
 # ───── MCP (Model Context Protocol) ─────
-rmcp = { version = "3.9.0", features = ["server", "transport-io", "macros"] }
+rmcp = { version = "3.17.1", features = ["server", "transport-io", "macros"] }
 schemars = "1.2.3"
 
 # ───── HTTP / Tower (for MCP Streamable HTTP gateway) ─────
@@ -267,16 +274,16 @@ axum = "0.8.9"
 tower-service = "0.3.3"
 
 # ───── Logging & Tracing ─────
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = [
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = [
   "fmt",
   "time",
   "env-filter",
 ] }
-tracing-appender = "0.2.5"
+tracing-appender = "0.2.6"
 
 # ───── CLI ─────
-clap = { version = "4.6.7", features = [
+clap = { version = "4.6.10", features = [
   "derive",
   "env",
   "unicode",
@@ -291,12 +298,12 @@ devicons = "0.6.13"
 colored = "3.1.1"
 
 # ───── Pattern Matching ─────
-regex = "1.13.1"
-memchr = "2.8.3"
-globset = "0.4.21"
+regex = "1.13.2"
+memchr = "2.8.4"
+globset = "0.4.22"
 
 # ───── Time ─────
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 
 # ───── Directories / Path utilities ─────
 dirs-next = "2.0.0"
@@ -304,7 +311,7 @@ dirs-next = "2.0.0"
 # daemon binary when the client auto-spawns it.  Workspace-scoped for
 # version consistency across any future consumers (e.g. `uffs-client`
 # when async spawn lands).
-which = "8.0.6"
+which = "8.0.7"
 
 # `strsim` — small, zero-dep Levenshtein impl (already in the tree +
 # audited by Google/Mozilla).  Used by `uffs-cli` to suggest the nearest
@@ -313,20 +320,20 @@ which = "8.0.6"
 strsim = "0.11.1"
 
 # ───── Hashing ─────
-rustc-hash = "2.1.3"
+rustc-hash = "2.1.5"
 
 # ───── Formatting / Encoding ─────
 itoa = "1.0.19"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 hex = "0.4.3"
 
 # ───── Network (self-update acquire helper only) ─────
 # Blocking HTTP with rustls + the system trust store. `rustls-tls-native-roots`
 # matches the existing transitive reqwest config, so no new crate enters the lock.
 #
-# DELIBERATELY HELD AT 0.12 (re-verified 2026-11-10 against 0.13.5 and polars
-# 0.55.2, the latest of both; everything
-# else in this workspace is at latest).  0.13 still drops
+# DELIBERATELY HELD AT 0.12 (re-verified 2026-12-29 against 0.13.6 and polars
+# 0.55.2, the latest of both; everything else in this workspace is at latest
+# except `sysinfo` below, held for the same polars reason).  0.13 still drops
 # `rustls-tls-native-roots` and routes system trust through
 # `rustls-platform-verifier`, which pulls the Android JNI stack — `jni`,
 # `jni-macros`, `jni-sys`, `combine`, `simd_cesu8`, roughly 63k lines.  None of
@@ -334,8 +341,8 @@ hex = "0.4.3"
 # with `cargo tree -i jni`): it is Android-only, a target UFFS does not ship.
 # cargo-vet audits every target regardless, so 0.13 would cost ~63k lines of
 # supply-chain review for code that never enters a binary we build, in exchange
-# for no functional gain.  A second, independent blocker verified 2026-08-21:
-# polars-io (through 0.55.2, our current polars) stays on the reqwest 0.12
+# for no functional gain.  A second, independent blocker, re-verified
+# 2026-12-29: polars-io (through 0.55.2, our current polars) stays on the reqwest 0.12
 # line, so bumping ours to 0.13 would compile TWO reqwest/TLS stacks into the
 # same binaries.  Revisit when reqwest offers system trust
 # without the Android dependency AND polars adopts the 0.13 line, or if we
@@ -351,34 +358,53 @@ rayon = "1.12.0"
 crossbeam-channel = "0.5.17"
 
 # ───── Memory ─────
+# HOLD at 0.1.x (2026-12-29). 3.7.3 is the first release published from
+# microsoft/mimalloc itself, by a crates.io account created 2026-11-29. Its
+# vendored C is byte-identical to upstream tag v3.7.3 but was not read line
+# by line (37.9k lines), and it adds a profiler that writes files when
+# `MIMALLOC_PROFILE` is set; the check that should refuse that in an elevated
+# process always answers "not elevated" on Windows, where `uffsd` can run
+# elevated. Moving needs the owner's decision on the publisher and a build
+# with `MI_SECURE_ENV=1`. `libmimalloc-sys` in uffs-daemon moves with it.
 mimalloc = "0.1.52"
 memmap2 = "0.9.12"
 
 # ───── System ─────
-libc = "0.2.191"
+libc = "0.2.192"
 hostname = "0.4.2"
 # CPU-core count detection.  `std::thread::available_parallelism` is the
 # modern alternative, but `num_cpus` handles cgroup / container quotas more
 # gracefully on Linux CI runners.  Kept at workspace scope for consistency
 # if any other crate starts tuning parallelism.
 num_cpus = "1.17.0"
+# Process lookup by PID (`uffs-update`): which program runs behind it.
+# `system` only; the version polars already brings in.
+#
+# HELD AT 0.39 (verified 2026-12-29): polars-utils 0.55.2, the latest polars,
+# requires `sysinfo = "0.39"`.  A newer line here would compile a second
+# sysinfo into the same binaries for one PID lookup.  Move when polars does.
+sysinfo = { version = "0.39.6", default-features = false, features = [
+  "system",
+] }
 # Random unique identifiers.  Only the `v4` (random) feature is enabled
 # workspace-wide; consumers that need v1/v5/v7 etc. re-add the feature.
-uuid = { version = "1.29.2", features = ["v4"] }
+uuid = { version = "1.30.0", features = ["v4"] }
 
 # ───── Security / Crypto ─────
 aes-gcm = "0.11.1"
-rand = "0.10.3"
-rand_chacha = "0.10.0"
+rand = "0.10.5"
+rand_chacha = "0.10.1"
 security-framework = "3.7.0"
 
 # ───── Compression ─────
-zstd = { version = "0.14.3", features = ["zstdmt"] }
+zstd = { version = "0.14.6", features = ["zstdmt"] }
 
 # ───── Testing & Benchmarking ─────
 criterion = "0.8.2"
 proptest = "1.12.0"
 assert_cmd = "2.2.2"
+# Strict parse of the Windows manifests in a test.
+roxmltree = "0.21.3"
 tempfile = "3.27.0"
 
 # ═══════════════════════════════════════════════════════════════════════════════

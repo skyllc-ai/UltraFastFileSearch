@@ -3,11 +3,6 @@
 
 // Search handler: Arc clones are intentional for task-spawning; bool negation
 // is clearer than `!` for readability in complex conditionals.
-#![allow(
-    clippy::clone_on_ref_ptr,
-    clippy::if_not_else,
-    reason = "search handler: Arc clones for task boundaries, readable conditionals"
-)]
 
 //! Search execution: query dispatch, profile construction, and drive info.
 
@@ -169,7 +164,7 @@ impl IndexManager {
             0
         } else {
             let t_promote = Instant::now();
-            self.ensure_warm_for_dispatch(&effective_params.drives, &filters.extensions)
+            self.ensure_warm_for_dispatch(&effective_params.drives, filters.ext_terms())
                 .await;
             u64::try_from(t_promote.elapsed().as_millis()).unwrap_or(u64::MAX)
         };
@@ -215,6 +210,7 @@ impl IndexManager {
         // `from_params`; those same extensions must scope the aggregation.
         let agg_record_filter = uffs_core::aggregate::AggregateFilter {
             extensions: filters.extensions.clone(),
+            dot_names: filters.dot_names.clone(),
             directory_only: match filter_mode {
                 FilterMode::FilesOnly => Some(false),
                 FilterMode::DirsOnly => Some(true),
@@ -251,7 +247,7 @@ impl IndexManager {
         let whole_word = effective_params.whole_word;
         let match_path = effective_params.match_path;
         let drives = effective_params.drives.clone();
-        let agg_snapshot = snapshot.clone();
+        let agg_snapshot = Arc::clone(&snapshot);
         // Cooperative cancellation: the flag travels inside `filters`
         // into every per-drive scan loop; raised below if the budget
         // expires, so the rayon workers stop instead of finishing a
@@ -282,7 +278,11 @@ impl IndexManager {
             tokio::time::timeout(core::time::Duration::from_secs(budget_secs), search_handle).await;
 
         let result = match search_outcome {
-            Ok(Ok(res)) => res,
+            Ok(Ok(Ok(res))) => res,
+            Ok(Ok(Err(err))) => {
+                tracing::debug!(pattern = %effective_params.pattern, error = %err, "search refused");
+                return Err(SearchFailure::InvalidPattern(err));
+            }
             Ok(Err(_join_err)) => {
                 tracing::error!(
                     pattern = %effective_params.pattern,

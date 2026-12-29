@@ -49,8 +49,9 @@ const MAX_MESSAGE_BYTES: u16 = 4096;
 /// Tagged union of every Snapshot Manager request (addendum §4.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapshotManagerRequest {
-    /// See [`CreateSnapshotLease`].
-    Create(CreateSnapshotLease),
+    /// See [`CreateSnapshotLease`]. Boxed: it carries the volume identity
+    /// and the requested root, several times the size of the other requests.
+    Create(Box<CreateSnapshotLease>),
     /// See [`DuplicateSnapshotHandle`].
     Duplicate(DuplicateSnapshotHandle),
     /// See [`RenewSnapshotLease`].
@@ -113,7 +114,9 @@ impl SnapshotManagerRequest {
         let mut reader = Reader::new(bytes);
         let tag = reader.read_u8()?;
         match tag {
-            request_tag::CREATE => Ok(Self::Create(CreateSnapshotLease::decode(&mut reader)?)),
+            request_tag::CREATE => Ok(Self::Create(Box::new(CreateSnapshotLease::decode(
+                &mut reader,
+            )?))),
             request_tag::DUPLICATE => Ok(Self::Duplicate(DuplicateSnapshotHandle::decode(
                 &mut reader,
             )?)),

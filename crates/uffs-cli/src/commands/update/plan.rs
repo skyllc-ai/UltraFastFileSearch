@@ -17,6 +17,12 @@
 //! | unmanaged         | replace in place | dir not writable **or** a component here can't be stopped without elevation |
 //! | winget (user)     | `winget upgrade` | no — but must run **non-elevated**    |
 //! | winget (machine)  | `winget upgrade` | yes                                  |
+//! | homebrew          | skip (never)     | — (skipped; `brew upgrade uffs`)     |
+//!
+//! A **Homebrew** root is never replaced: Homebrew records what it installed,
+//! and its `<prefix>/bin` holds links into the keg, not the programs. It is
+//! left as it is and the user is told to run `brew upgrade uffs`
+//! ([`UpdatePlan::homebrew_note`]).
 //!
 //! Two rules keep an install the caller can't fully touch from failing mid-swap
 //! (the elevated-daemon 20 s-rollback bug):
@@ -51,6 +57,9 @@ pub(crate) enum UpdateAction {
     ReplaceBinaries,
     /// Delegate to `winget upgrade` (a winget-managed root).
     WingetUpgrade,
+    /// A Homebrew-managed root — left untouched; `brew upgrade uffs` updates
+    /// it.
+    LeftToHomebrew,
     /// A dev-build (`target/{debug,release}`) tree — never auto-updated.
     SkipDevBuild,
     /// The path could not be classified — left untouched.
@@ -71,6 +80,7 @@ impl UpdateAction {
         match self {
             Self::ReplaceBinaries => "replace binaries",
             Self::WingetUpgrade => "winget upgrade",
+            Self::LeftToHomebrew => "skip (Homebrew: brew upgrade uffs)",
             Self::SkipDevBuild => "skip (dev-build)",
             Self::SkipUnknown => "skip (unclassified)",
             Self::AlreadyCurrent => "skip (already current)",
@@ -168,6 +178,25 @@ impl UpdatePlan {
     pub(crate) fn has_work(&self) -> bool {
         self.mutating_items().next().is_some()
     }
+
+    /// The note for the roots left to Homebrew, or `None` when there are none:
+    /// which directories they are and the command that updates them.
+    pub(crate) fn homebrew_note(&self) -> Option<String> {
+        let dirs: Vec<String> = self
+            .items
+            .iter()
+            .filter(|item| matches!(item.action, UpdateAction::LeftToHomebrew))
+            .map(|item| format!("  - {}", item.dir.display()))
+            .collect();
+        if dirs.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "Homebrew manages this install, so `uffs --update` leaves it as it is.\n\
+             Update it with `brew upgrade uffs`:\n{}",
+            dirs.join("\n")
+        ))
+    }
 }
 
 /// Classify one root into a planned action + elevation verdict per the module's
@@ -190,6 +219,9 @@ fn classify_root(
     let (action, needs_elevation, needs_non_elevated) = match root.channel {
         Channel::DevBuild => (UpdateAction::SkipDevBuild, false, false),
         Channel::Unknown => (UpdateAction::SkipUnknown, false, false),
+        // Homebrew's files: replacing a link in `<prefix>/bin`, or a program
+        // in the keg, would leave Homebrew's record of the install wrong.
+        Channel::Homebrew => (UpdateAction::LeftToHomebrew, false, false),
         // Unmanaged: the uffs-update helper stops the daemon via the *gated*
         // CLI `daemon stop` (no UAC), so an elevated daemon (or a broker)
         // hosted here genuinely needs elevation — as does a non-writable dir.
@@ -259,6 +291,8 @@ fn root_stop_needs_elevation(
             && match process.component {
                 Component::Broker => !elevated,
                 Component::Daemon | Component::Mcp => daemon_stop_needs_elev,
+                // A user-level process, stopped like any other of the user's.
+                Component::Watchdog => false,
             }
     })
 }
@@ -322,21 +356,26 @@ pub(crate) fn print_skipped_elevation(dropped: &[String]) {
     }
 }
 
-/// Note the winget-user roots that must be upgraded from a NON-elevated
-/// terminal (winget refuses a user package when the shell is elevated). Nothing
-/// is printed when there are none (i.e. this terminal is not elevated).
+/// The notes for the roots this run leaves to a package manager.
+///
+/// `delegated` are the winget-user roots that must be upgraded from a
+/// NON-elevated terminal (winget refuses a user package when the shell is
+/// elevated); `homebrew_note` is [`UpdatePlan::homebrew_note`]. Nothing is
+/// printed for a part that is empty.
 #[expect(clippy::print_stdout, reason = "CLI user-facing output")]
-pub(crate) fn print_winget_delegation(delegated: &[UpdateItem]) {
-    if delegated.is_empty() {
-        return;
+pub(crate) fn print_delegations(delegated: &[UpdateItem], homebrew_note: Option<&str>) {
+    if !delegated.is_empty() {
+        println!(
+            "\nThis terminal is elevated; `winget` will not upgrade a user-scope\n\
+             package from an elevated shell. Re-run `uffs --update` from a normal\n\
+             (non-elevated) terminal to update:"
+        );
+        for item in delegated {
+            println!("  - {}", item.describe());
+        }
     }
-    println!(
-        "\nThis terminal is elevated; `winget` will not upgrade a user-scope\n\
-         package from an elevated shell. Re-run `uffs --update` from a normal\n\
-         (non-elevated) terminal to update:"
-    );
-    for item in delegated {
-        println!("  - {}", item.describe());
+    if let Some(note) = homebrew_note {
+        println!("\n{note}");
     }
 }
 
@@ -552,5 +591,102 @@ mod tests {
             plan.has_work(),
             "the writable unmanaged root is still doable"
         );
+    }
+
+    #[test]
+    fn homebrew_root_is_left_to_homebrew() {
+        let item = classify(&root(
+            "/opt/homebrew/bin",
+            Channel::Homebrew,
+            Scope::Unknown,
+        ));
+        assert_eq!(item.action, UpdateAction::LeftToHomebrew);
+        assert!(
+            !item.action.is_mutating(),
+            "Homebrew's files are never replaced"
+        );
+        assert!(!item.needs_elevation);
+        assert!(!item.needs_non_elevated);
+        assert!(
+            item.describe().contains("brew upgrade uffs"),
+            "the item says how it is updated: {}",
+            item.describe()
+        );
+    }
+
+    #[test]
+    fn a_homebrew_only_install_leaves_no_work_and_says_why() {
+        let plan = UpdatePlan {
+            items: vec![classify(&root(
+                "/opt/homebrew/bin",
+                Channel::Homebrew,
+                Scope::Unknown,
+            ))],
+        };
+        assert!(
+            !plan.has_work(),
+            "nothing for the helper to acquire or swap"
+        );
+        assert!(!plan.requires_elevation());
+        let note = plan.homebrew_note().expect("a note for the Homebrew root");
+        assert!(note.contains("brew upgrade uffs"), "{note}");
+        assert!(note.contains("/opt/homebrew/bin"), "{note}");
+    }
+
+    #[test]
+    fn a_homebrew_root_beside_a_hand_placed_one_is_kept_out_of_the_work() {
+        let plan = UpdatePlan {
+            items: vec![
+                classify(&root(
+                    "/opt/homebrew/bin",
+                    Channel::Homebrew,
+                    Scope::Unknown,
+                )),
+                classify(&root(&writable_dir(), Channel::Unmanaged, Scope::Unknown)),
+            ],
+        };
+        let touched: Vec<_> = plan.mutating_items().map(|item| item.channel).collect();
+        assert_eq!(touched, vec![Channel::Unmanaged]);
+        assert!(plan.homebrew_note().is_some());
+
+        // The report the helper is given holds the hand-placed root alone.
+        let report = DetectionReport {
+            roots: vec![
+                root("/opt/homebrew/bin", Channel::Homebrew, Scope::Unknown),
+                root(&writable_dir(), Channel::Unmanaged, Scope::Unknown),
+            ],
+            running: Vec::new(),
+        };
+        let pruned = super::prune_report(&report, &plan);
+        assert_eq!(pruned.roots.len(), 1);
+        assert!(matches!(
+            pruned.roots.first().expect("one root").channel,
+            Channel::Unmanaged
+        ));
+    }
+
+    #[test]
+    fn an_already_current_homebrew_root_is_already_current() {
+        let mut brewed = root("/opt/homebrew/bin", Channel::Homebrew, Scope::Unknown);
+        brewed.binaries = vec![bin("uffs", "9.9.9"), bin("uffsd", "9.9.9")];
+        let item = classify(&brewed);
+        assert_eq!(item.action, UpdateAction::AlreadyCurrent);
+        let plan = UpdatePlan { items: vec![item] };
+        assert!(
+            plan.homebrew_note().is_none(),
+            "nothing to say when current"
+        );
+    }
+
+    #[test]
+    fn no_homebrew_root_no_note() {
+        let plan = UpdatePlan {
+            items: vec![classify(&root(
+                &writable_dir(),
+                Channel::Unmanaged,
+                Scope::Unknown,
+            ))],
+        };
+        assert!(plan.homebrew_note().is_none());
     }
 }

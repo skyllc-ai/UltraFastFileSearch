@@ -51,7 +51,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  RUSTC_WRAPPER: ""
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
 
@@ -167,10 +166,10 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - run: rustup target add x86_64-pc-windows-msvc
 
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-xwin
 
@@ -259,9 +258,9 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
 
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
 
@@ -310,7 +309,7 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
 
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: nextest
 

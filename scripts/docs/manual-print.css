@@ -1,0 +1,14 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Copyright (c) 2025-2026 SKY, LLC.
+ *
+ * Print rule for the joined user manual (scripts/docs/build_manual.py).
+ * In the joined document every chapter is a level-2 heading: each starts
+ * on a page of its own. md2html's own print rules already keep a heading
+ * with the text that follows it and a code block or table in one piece.
+ */
+@media print {
+  h2 {
+    break-before: page;
+  }
+}

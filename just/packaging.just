@@ -26,6 +26,23 @@ install-linux:
     sudo ./packaging/linux/install.sh target/release/uffs
     @printf "\033[0;32m✅ Install complete\033[0m\n"
 
+# The user manual as one PDF: the chapters of docs/user-manual, joined in the
+# order its README lists them.
+#
+#   just manual-pdf            # links point at main
+#   just manual-pdf v0.6.48    # links point at the tag
+#
+# Needs md2html (`brew install githubrobbi/md2html/md2html`) and Chrome, which
+# md2html prints through. Links to other files of the repository point at
+# REF on GitHub: pass the release tag for a release's manual.
+#
+# Output: dist/manual/UFFS-User-Manual.pdf, or UFFS-User-Manual-<REF>.pdf when
+# REF is given (dist/ is gitignored).
+#
+# Build the user manual as one PDF (needs md2html and Chrome).
+manual-pdf REF="main":
+    @python3 -B scripts/docs/build_manual.py --self-test --out dist/manual --pdf --ref {{ REF }}
+
 # Prep a WDSI Defender false-positive submission for a release's winget binaries.
 #
 # Use when a SkyLLC.UFFS winget-pkgs PR trips `Validation-Defender-Error`.
@@ -39,3 +56,33 @@ install-linux:
 winget-av-submit *ARGS:
     @printf "\033[0;34m🛡️  Preparing WinGet/Defender false-positive submission...\033[0m\n"
     @bash packaging/winget/av-submit.sh {{ ARGS }}
+
+# The second stage of a release when the LANE_CODESIGN repository
+# variable is `true`, on the owner's Mac: release.yml left vX.Y.Z as a
+# draft; this verifies its assets (the checksum lists and release.yml's
+# build provenance), signs every macOS executable of the draft with the
+# Developer ID Application identity of the login keychain, has Apple
+# notarize them with the keychain profile PROFILE, packs the three macOS
+# archives again, writes CHECKSUMS.txt and SHA256SUMS again, replaces
+# those assets, publishes the release and dispatches Homebrew (when
+# LANE_BREW is on), WinGet and crates.io.  The identity is the one
+# gopass PREFIX/signing-identity names (its name or SHA-1), or the
+# keychain's only Developer ID Application identity.  No Apple key or
+# credential goes to GitHub.  Run again after a failure: the draft stays
+# a draft until every step has passed (scripts/release/sign_macos.sh;
+# docs/release-signing-and-homebrew.md).
+#
+#   just release-sign-macos v0.6.48
+
+# Sign and notarize the macOS binaries of the draft vX.Y.Z, then publish it (LANE_CODESIGN).
+release-sign-macos tag prefix="keys/apple" profile="uffs-notary" identifier="com.skyllc.uffs":
+    bash scripts/release/sign_macos.sh {{ quote(tag) }} --prefix {{ quote(prefix) }} --profile {{ quote(profile) }} --identifier {{ quote(identifier) }}
+
+# The tests of the release scripts (scripts/release/): the archive packer,
+# the checksum lists, and `release-sign-macos` against stand-ins for gh,
+# codesign, notarytool, stapler and Gatekeeper.  Touches no keychain and
+# nothing on GitHub.  About a minute.
+
+# Test scripts/release/ (pack_zip.sh, checksums.sh, sign_macos.sh) against stand-ins.
+test-release-scripts:
+    bash scripts/release/test_sign_macos.sh

@@ -7,7 +7,7 @@
 # "Pin the gate; float the canary."
 #
 # Every other workflow installs the *pinned* toolchain from
-# `rust-toolchain.toml` via `rustup show` — that pin is the single
+# `rust-toolchain.toml` via `rustup toolchain install` — that pin is the single
 # source of truth and the merge gate.  This workflow deliberately does
 # the opposite: it installs the newest available nightly and builds +
 # clippies the workspace against it on BOTH Linux and Windows.  The goal
@@ -73,8 +73,6 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   CARGO_TARGET_DIR: target
-  # sccache is a local-dev wrapper only; GitHub runners don't have it.
-  RUSTC_WRAPPER: ""
   # Serialise compile/link to stay within runner memory (matches tier-2
   # rationale: polars + axum + rmcp + mimalloc + ring link stages each
   # consume multiple GB; parallel links get OOM-killed on the 16 GB
@@ -97,9 +95,13 @@ jobs:
           - os: windows
             runner: windows-latest
           - os: macos
-            # macos-14 is Apple Silicon (aarch64-apple-darwin), matching
-            # the primary dev/target arch in rust-toolchain.toml.
-            runner: macos-14
+            # macos-latest is Apple Silicon (aarch64-apple-darwin), the
+            # primary dev/target arch in rust-toolchain.toml, and the label
+            # the release build uses.  A pinned image goes away: GitHub
+            # retired `macos-14`, the job then ended in the first second
+            # with "configuration is not supported", and the run concluded
+            # `cancelled` for seven weeks.
+            runner: macos-latest
     steps:
       - name: Free up disk space (Linux only)
         if: matrix.os == 'linux'

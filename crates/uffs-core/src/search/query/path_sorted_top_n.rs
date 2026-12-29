@@ -26,6 +26,8 @@
 //! [`super::path_only_top_n::collect_path_only_sorted_top_n`] for the
 //! `FieldId::PathOnly` sort.
 
+use core::ops::ControlFlow;
+
 use rayon::prelude::*;
 
 use super::super::backend::{self, DisplayRow, FilterMode};
@@ -240,8 +242,6 @@ fn collect_path_via_ext_index<D: AsRef<DriveCompactIndex> + Sync>(
     filter_mode: FilterMode,
     search_filters: &mut SearchFilters,
 ) -> Vec<DisplayRow> {
-    let hide_system = search_filters.hide_system;
-    let hide_ads = search_filters.hide_ads;
     let render = search_filters.malformed_render();
 
     // ── Scan phase: collect (drive_idx, rec_idx) candidates ───────
@@ -257,41 +257,15 @@ fn collect_path_via_ext_index<D: AsRef<DriveCompactIndex> + Sync>(
     for (drive_idx, drive_ref) in drives.iter().enumerate() {
         let drive = drive_ref.as_ref();
         search_filters.resolve_ext_ids_for_drive(drive);
-        if search_filters.resolved_ext_ids.is_empty() {
+        if !search_filters.has_ext_candidates() {
+            // Nothing on this drive passes the extension filter.
             continue;
         }
         let drive_idx_u16 = uffs_mft::len_to_u16(drive_idx);
-        // Borrow `resolved_ext_ids` immutably for the inner loop's
-        // lifetime: the body never touches `search_filters`, so the
-        // borrow is released when the inner loop ends, freeing the
-        // next outer iteration's call to `resolve_ext_ids_for_drive`
-        // (which needs `&mut search_filters`).  Replaces a defensive
-        // `.clone()` (Phase 6c category-δ) that was anticipating a
-        // re-aliasing scenario that the current code doesn't hit.
-        for &ext_id in &search_filters.resolved_ext_ids {
-            for &rec_idx_u32 in drive.records_with_ext(ext_id).iter() {
-                let rec_idx = rec_idx_u32 as usize;
-                let Some(rec) = drive.records.get(rec_idx) else {
-                    continue;
-                };
-                if rec.name_len == 0 {
-                    continue;
-                }
-                if matches!(filter_mode, FilterMode::FilesOnly) && rec.is_directory() {
-                    continue;
-                }
-                if hide_system && rec.is_system_metafile(&drive.names) {
-                    continue;
-                }
-                if hide_ads {
-                    let name = rec.name(&drive.names);
-                    if memchr::memchr(b':', name.as_bytes()).is_some() {
-                        continue;
-                    }
-                }
-                candidates.push((drive_idx_u16, rec_idx_u32));
-            }
-        }
+        search_filters.for_each_ext_candidate(drive, filter_mode, |rec_idx, _| {
+            candidates.push((drive_idx_u16, rec_idx));
+            ControlFlow::Continue(())
+        });
     }
     let scan_ms = t_scan.elapsed().as_millis();
 

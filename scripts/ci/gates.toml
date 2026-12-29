@@ -783,6 +783,48 @@ Authoritative gate is `pr-fast.yml::windows-lint` which runs the
 equivalent strict clippy NATIVELY on `windows-latest`.
 """
 
+[[gate]]
+id = "rustdoc-windows"
+label = "rustdoc -D warnings, Windows target (cargo xwin)"
+command = [
+  "env",
+  "RUSTDOCFLAGS=-Dwarnings",
+  "cargo",
+  "xwin",
+  "doc",
+  "--workspace",
+  "--all-features",
+  "--no-deps",
+  "--locked",
+  "--document-private-items",
+  "--target",
+  "x86_64-pc-windows-msvc",
+]
+tiers = ["pre-push"]
+gate_when = "rust_changed"
+hard = false
+tool = "cargo-xwin"
+expected_runtime_secs = 5
+bucket = "seq"
+order = 101
+notes = """
+The `rustdoc` gate documents the workspace for the host, so on the
+macOS and Linux machines that run it every `#[cfg(windows)]` item is
+compiled out and its doc comments are never read.  That is most of
+`uffs-broker` and the I/O half of `uffs-mft`.  This gate runs the same
+command with the same flags for the Windows target.
+
+Added 2026-12-29 after the first such run found six findings no gate
+had seen: three unresolved links (one in `uffs-mft`, two in
+`uffs-broker`) and three links from public docs to private items in
+`uffs-mft`.
+
+Pre-push only, and skipped with the install hint when `cargo-xwin` is
+missing, like `lint-ci-windows`.  It has no CI job: the native Windows
+runner is the most expensive one, and the gate reuses the xwin build
+that `lint-ci-windows` has just made, so it costs seconds here.
+"""
+
 # ─────────────────────────────────────────────────────────────────────
 # Optional / advisory gates — soft-skip with install hint
 # ─────────────────────────────────────────────────────────────────────
@@ -790,7 +832,7 @@ equivalent strict clippy NATIVELY on `windows-latest`.
 [[gate]]
 id = "typos"
 label = "typos spell-check"
-command = ["typos", "."]
+command = ["typos", "--hidden", "."]
 tiers = ["pre-commit", "pre-push"]
 gate_when = "always"
 hard = false
@@ -801,6 +843,9 @@ order = 50
 notes = """
 Cheap workspace-wide spell-check.  Soft-skip with install hint when
 `typos` is missing (dev-loop nicety, not a hard prerequisite).
+`--hidden`: typos skips dot-folders by default, which left
+`.github/workflows/` (and `.cargo/`, `.config/`) unread.  Ignored
+paths stay out as before.
 """
 
 [[gate]]
@@ -817,6 +862,111 @@ order = 60
 notes = """
 SPDX licence header compliance.  Soft-skip with `pipx install reuse`
 hint when missing.
+"""
+
+[[gate]]
+id = "doc-links"
+label = "Markdown relative links + heading anchors"
+command = ["python3", "-B", "scripts/ci/check_doc_links.py", "--self-test"]
+tiers = ["pre-commit", "pre-push"]
+gate_when = "always"
+hard = true
+tool = "python3"
+expected_runtime_secs = 1
+bucket = "bg"
+order = 65
+notes = """
+Every relative link and heading anchor in the tracked Markdown must
+resolve: the target is a tracked file or directory (a link into a
+gitignored or untracked place fails), and `file.md#anchor` / `#anchor`
+names a heading id as GitHub computes it (github-slugger) or an explicit
+HTML `id=`.  External links are not fetched (no network).
+`--self-test` runs the checker's own cases
+(`scripts/ci/check_doc_links_test.py`) first; `-B` keeps Python from
+writing `__pycache__` into the tree.  Runs over the whole
+repository at both tiers (well under a second): deleting or renaming a
+file can break a link in Markdown that was not touched.  Local hooks
+only: no pr-fast mirror (as `typos` / `reuse`).
+"""
+
+[[gate]]
+id = "manual-joins"
+label = "User manual joins into one document"
+command = [
+  "python3",
+  "-B",
+  "scripts/docs/build_manual.py",
+  "--self-test",
+  "--check",
+]
+tiers = ["pre-commit", "pre-push"]
+gate_when = "always"
+hard = true
+tool = "python3"
+expected_runtime_secs = 1
+bucket = "bg"
+order = 66
+notes = """
+The user manual (`docs/user-manual/`) is also published as one PDF
+(`just manual-pdf`), joined from its chapters in the order the manual's
+README lists them.  This gate joins it into a temporary folder and fails
+when a chapter is missing from that list, is listed but not there, or a
+link of the manual has no target in the joined document: the things that
+would otherwise stop the PDF at release time.  It renders nothing (no
+md2html, no browser).  `--self-test` runs the script's own cases
+(`scripts/docs/build_manual_test.py`) first.  Local hooks only.
+"""
+
+[[gate]]
+id = "fuzz-lock"
+label = "Fuzz crate lockfile holds the workspace's dependency versions"
+command = ["python3", "-B", "scripts/ci/check_fuzz_lock.py", "--self-test"]
+tiers = ["pre-commit", "pre-push"]
+gate_when = "always"
+hard = true
+tool = "python3"
+expected_runtime_secs = 1
+bucket = "bg"
+order = 68
+notes = """
+`crates/uffs-mft/fuzz` is a workspace of its own (cargo-fuzz needs
+that), so it has its own `Cargo.lock`.  `cargo vet`, `cargo deny` and
+the tests read the root `Cargo.lock`; without this gate the weekly fuzz
+job would build whatever versions cargo resolved that day, none of them
+vetted.  The gate fails when a package the two locks share differs in
+version, source or checksum, or when the fuzz lock no longer satisfies
+the manifests (`cargo metadata --locked`; after a version bump the
+workspace crates in it are a version behind).  A package only the fuzz
+crate needs (libfuzzer-sys, arbitrary) is not in the root lock and is
+not compared.  `just fuzz-lock` writes the fuzz lock again from the root
+one; run it after anything that changes `Cargo.lock`.  `--self-test`
+runs the checker's own cases (`scripts/ci/check_fuzz_lock_test.py`)
+first.  Local hooks only; the fuzz job itself refuses a lock that does
+not fit (`tier-2.yml`).
+"""
+
+[[gate]]
+id = "release-scripts"
+label = "Release scripts (packing, checksums, macOS signing) pass their tests"
+command = ["bash", "scripts/release/test_sign_macos.sh"]
+tiers = ["pre-push"]
+gate_when = "always"
+hard = true
+tool = "bash"
+expected_runtime_secs = 80
+bucket = "bg"
+order = 67
+notes = """
+`scripts/release/` holds what a release runs outside Cargo: the checksum
+lists (`checksums.sh`, every release), the reproducible macOS archives
+(`pack_zip.sh`) and the second stage on the owner's Mac
+(`sign_macos.sh`, `notes_signed_macos.py`) when LANE_CODESIGN is on.
+None of it runs before a release does, so this gate runs their cases
+against stand-ins for gh, codesign, notarytool, stapler and Gatekeeper
+(no keychain, nothing on GitHub), and checks that the notes release.yml
+writes still hold the two sentences a signed release rewrites.  In the
+background bucket: about 80 s beside the Cargo gates, none added to the
+push.  Pre-push only (too slow for a commit).
 """
 
 [[gate]]

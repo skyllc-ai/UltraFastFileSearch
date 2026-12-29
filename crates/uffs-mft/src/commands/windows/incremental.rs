@@ -218,7 +218,9 @@ pub(crate) async fn cmd_cache_get(
 ) -> Result<()> {
     use std::time::Instant;
 
-    use uffs_mft::cache::{CacheStatus, INDEX_TTL_SECONDS, check_cache_status, save_to_cache};
+    use uffs_mft::cache::{
+        CacheStatus, FreshCache, INDEX_TTL_SECONDS, check_cache_status, save_to_cache,
+    };
     use uffs_mft::usn::query_usn_journal;
     use uffs_mft::{MftReader, VolumeHandle};
 
@@ -232,11 +234,12 @@ pub(crate) async fn cmd_cache_get(
         println!("🔄 Force rebuild requested");
     } else {
         match check_cache_status(drive, ttl_seconds) {
-            CacheStatus::Fresh {
-                index,
-                header,
-                age_seconds,
-            } => {
+            CacheStatus::Fresh(fresh) => {
+                let FreshCache {
+                    index,
+                    header,
+                    age_seconds,
+                } = *fresh;
                 println!("✅ Cache HIT! Index is fresh ({age_seconds} seconds old)");
                 println!();
                 println!("=== Cached Index ===");
@@ -358,7 +361,9 @@ pub(crate) async fn cmd_index_update(
     use std::time::Instant;
 
     use uffs_mft::VolumeHandle;
-    use uffs_mft::cache::{CacheStatus, INDEX_TTL_SECONDS, check_cache_status, save_to_cache};
+    use uffs_mft::cache::{
+        CacheStatus, FreshCache, INDEX_TTL_SECONDS, check_cache_status, save_to_cache,
+    };
     use uffs_mft::platform::is_volume_read_only;
     use uffs_mft::usn::{aggregate_changes, query_usn_journal, read_usn_journal};
 
@@ -378,11 +383,12 @@ pub(crate) async fn cmd_index_update(
     let cache_result = check_cache_status(drive, ttl_seconds);
 
     match cache_result {
-        CacheStatus::Fresh {
-            index,
-            header,
-            age_seconds,
-        } => {
+        CacheStatus::Fresh(fresh) => {
+            let FreshCache {
+                index,
+                header,
+                age_seconds,
+            } = *fresh;
             println!("📦 Found cached index ({age_seconds} seconds old)");
             println!(
                 "   Records: {}, USN checkpoint: {}",
