@@ -49,7 +49,11 @@ const ZERO_BUF_SIZE: usize = 64 * 1024;
 /// On Unix the file is born `0o600` via `O_CREAT | O_EXCL` + `mode()`, so
 /// there is never a window where it is world-readable (cf.
 /// `set_permissions`-after-create). On Windows `create_new` likewise refuses
-/// to follow/replace an existing path; owner-only ACL is applied immediately.
+/// to follow/replace an existing path; the owner-only ACL (see
+/// [`create_secure_dir`]) is applied immediately after the file is created.
+/// Until then the file has the access its directory passes down, so create it
+/// in a directory made by [`create_secure_dir`].  A file that cannot be given
+/// the ACL is removed again and the call fails.
 ///
 /// # Errors
 ///
@@ -111,12 +115,12 @@ pub fn write_secret_file(path: &Path, data: &[u8]) -> io::Result<()> {
 ///   dir exists at default perms. `recursive(true)` makes the call succeed if
 ///   the dir already exists; components that already existed keep their current
 ///   perms (we only guarantee birth perms for what we create).
-/// - **Windows**: creates the directory and adds an explicit full-control ACE
-///   for the process user.  The DACL is not protected: what the parent
-///   directory's inheritable ACEs grant to others, they still grant here, so
-///   the directory is private only inside a private parent (the user's
-///   `%LOCALAPPDATA%`).  If the ACE cannot be set, the directory is marked
-///   hidden instead and the call still succeeds.
+/// - **Windows**: creates the directory and replaces its DACL by a protected
+///   one with a single entry, full control for the process user.  Nothing is
+///   inherited from the parent directory any more, so the directory is private
+///   wherever it is; files and directories in it inherit the user's entry.  A
+///   directory that existed before the call gets the same DACL. Parents the
+///   call creates on the way keep the access they inherit.
 ///
 /// # Errors
 ///
@@ -128,15 +132,14 @@ pub fn create_secure_dir(path: &Path) -> io::Result<()> {
 /// Sets a file's permissions to owner-only (read+write).
 ///
 /// - **Unix** (macOS + Linux): mode `0600` (`-rw-------`)
-/// - **Windows**: clears the read-only attribute and adds an explicit
-///   full-control ACE for the process user, next to the inherited ACEs (see
-///   [`create_secure_dir`]); marks the file hidden only if the ACE cannot be
-///   set.  A path that does not exist is `Ok(())` here, where Unix reports
-///   `NotFound`.
+/// - **Windows**: clears the read-only attribute and replaces the DACL by a
+///   protected one with a single entry, full control for the process user (see
+///   [`create_secure_dir`]).
 ///
 /// # Errors
 ///
-/// Returns an error if permission setting fails.
+/// Returns an error if permission setting fails; `NotFound` for a path that
+/// does not exist, on every platform.
 pub fn set_file_permissions_owner_only(path: &Path) -> io::Result<()> {
     platform::set_file_permissions_owner_only(path)
 }

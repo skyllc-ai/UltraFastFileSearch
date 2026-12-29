@@ -170,6 +170,11 @@ lines ~298-310): `OpenOptions::new().read(true).write(true).create_new(true)
 
 ### WI-2.1 — Add shared secure-create helpers in `uffs-security::fs`
 
+> **Since v0.6.49** the Windows branch differs from the plan below: the access
+> list is protected (inherited entries are removed), a failure to set it is
+> returned as an error and the file just created is deleted, and the
+> hidden-attribute fallback (`win_set_hidden`) is gone.
+
 **Goal:** one place that creates a file **born** with owner-only perms and that
 **refuses to follow or reuse** an existing path (kills symlink pre-planting).
 

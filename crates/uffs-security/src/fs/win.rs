@@ -21,45 +21,48 @@ use std::io;
 use std::path::Path;
 
 /// Windows: create a brand-new file (`create_new` refuses to follow or
-/// replace an existing path) and apply the owner-only ACL immediately
-/// (best-effort, falling back to the hidden attribute).
+/// replace an existing path) and apply the owner-only ACL immediately.
+///
+/// A file that cannot be given the ACL is removed again and the call fails:
+/// the caller is about to write a secret into it.
 pub(super) fn create_new_secure_file(path: &Path) -> io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)?;
-    // Apply owner-only ACL immediately (best-effort, same as elsewhere).
-    if !win_set_owner_only_acl(path) {
-        win_set_hidden(path);
+    if let Err(acl_err) = win_set_owner_only_acl(path) {
+        drop(file);
+        return Err(match std::fs::remove_file(path) {
+            Ok(()) => acl_err,
+            Err(remove_err) => io::Error::new(
+                acl_err.kind(),
+                format!(
+                    "{acl_err}; the file created at {} could not be removed either: {remove_err}",
+                    path.display()
+                ),
+            ),
+        });
     }
     Ok(file)
 }
 
 /// Windows: create `path` and its missing parents, then apply the owner-only
-/// ACL (falling back to the hidden attribute).
+/// ACL to `path`.
 pub(super) fn create_secure_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
-    // Native ACL first — works without elevation, sets a proper DACL.
-    if !win_set_owner_only_acl(path) {
-        // Fallback: at least mark hidden (best-effort, infallible).
-        win_set_hidden(path);
-    }
-    Ok(())
+    win_set_owner_only_acl(path)
 }
 
-/// Windows: make `path` writable by its owner and apply the owner-only ACL
-/// (falling back to the hidden attribute).
+/// Windows: make `path` writable by its owner and apply the owner-only ACL.
 pub(super) fn set_file_permissions_owner_only(path: &Path) -> io::Result<()> {
     // Ensure writable — remove FILE_ATTRIBUTE_READONLY if set.
     // We cannot use `std::fs::Permissions::set_readonly(false)` because
     // its cross-platform semantics are not what we want (and clippy
     // rightly flags it).  Go through Win32 directly.
     win_clear_readonly(path)?;
-    // Try proper DACL, fall back to hidden
-    if !win_set_owner_only_acl(path) {
-        win_set_hidden(path);
-    }
-    Ok(())
+    // A path that does not exist passes the line above (see
+    // `win_clear_readonly`) and is reported here, as `NotFound`.
+    win_set_owner_only_acl(path)
 }
 
 /// Windows: same file when the volume serial number and the 64-bit file
@@ -123,20 +126,6 @@ fn file_identity(file: &std::fs::File) -> io::Result<FileIdentity> {
         index_high: info.nFileIndexHigh,
         index_low: info.nFileIndexLow,
     })
-}
-
-/// Windows: set the `FILE_ATTRIBUTE_HIDDEN` flag on a path.
-///
-/// Best-effort: silently does nothing if the Win32 calls fail.  Callers
-/// treat this as a defense-in-depth layer on top of ACLs, not a hard
-/// guarantee.
-fn win_set_hidden(path: &Path) {
-    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
-    let wide = path_to_wide(path);
-    let Some(current) = win_get_file_attributes(&wide) else {
-        return;
-    };
-    win_set_file_attributes(&wide, current | FILE_ATTRIBUTE_HIDDEN.0);
 }
 
 /// Windows: clear the `FILE_ATTRIBUTE_READONLY` flag on a path.
@@ -208,40 +197,49 @@ fn win_set_file_attributes(wide: &[u16], attrs: u32) -> bool {
     result.is_ok()
 }
 
-/// Windows: grant the current user full control of `path` via the native
-/// Win32 security APIs (no subprocess).
+/// Windows: make the process user the only principal the DACL of `path`
+/// grants anything to, via the native Win32 security APIs (no subprocess).
 ///
-/// S1.2.6: adds an explicit full-control ACE for the **process token's user
-/// SID** (`TokenUser`) while keeping inherited ACEs intact (the DACL is set
-/// *unprotected*, so the parent's inheritable ACEs are re-applied). This is
-/// still secure for the cache use case (a user-private `%LOCALAPPDATA%`
-/// directory).
+/// The DACL is replaced by one entry, full control for the **process token's
+/// user SID** (`TokenUser`), and it is set *protected*: the entries the
+/// parent directory would pass down (for other users, for groups, for
+/// `SYSTEM` and `Administrators`) no longer apply to `path`, wherever the
+/// parent is.  On a directory the entry is inheritable, and Windows passes it
+/// on to what the directory already holds.
 ///
-/// Why native instead of `icacls`:
-/// - **Correctness.** The old path resolved the principal from `%USERNAME%`,
-///   which diverges from the effective SID under elevation — it could grant to
-///   the wrong principal. The token's user SID is always the right one.
-/// - **Cost.** Shelling out to `icacls.exe` is a full process spawn (tens of
-///   ms). `create_new_secure_file` runs this on every write, so the spawn was a
-///   per-call tax; the native calls are microseconds.
+/// The user is named by the token, not by `%USERNAME%`: the two differ under
+/// elevation, and the token's user is the one access checks use.  An elevated
+/// and a non-elevated process of one user have the same token user, so each
+/// can open what the other made.
 ///
-/// Returns `true` on success; callers fall back to the hidden attribute.
-fn win_set_owner_only_acl(path: &Path) -> bool {
-    let Ok(token) = crate::pipe::open_current_process_token() else {
-        return false;
-    };
+/// # Errors
+///
+/// The Win32 error of the step that failed, as an [`io::Error`]: `NotFound`
+/// for a path that does not exist, `PermissionDenied` for a path whose DACL
+/// this process may not write.
+fn win_set_owner_only_acl(path: &Path) -> io::Result<()> {
+    let token = crate::pipe::open_current_process_token()?;
     // The SID lives inside `user`, which outlives the call that uses it.
-    let Ok(user) = crate::pipe::TokenUserInfo::of(&token) else {
-        return false;
-    };
+    let user = crate::pipe::TokenUserInfo::of(&token)?;
     win_apply_owner_ace(path, user.sid())
 }
 
-/// Apply a full-control ACE for `sid` to `path`'s DACL.
+/// The [`io::Error`] for a Win32 error code a security function returned.
+fn win32_error(code: windows::Win32::Foundation::WIN32_ERROR) -> io::Error {
+    // Win32 error codes are small positive numbers; one that does not fit
+    // is no code std could name, and is reported as it is.
+    i32::try_from(code.0).map_or_else(
+        |_| io::Error::other(format!("Win32 error {:#010X}", code.0)),
+        io::Error::from_raw_os_error,
+    )
+}
+
+/// Replace `path`'s DACL by a protected one whose only entry is full control
+/// for `sid`.
 ///
 /// `sid` must stay valid for the duration of the call (the caller keeps
 /// the token-user buffer it points into alive).
-fn win_apply_owner_ace(path: &Path, sid: windows::Win32::Security::PSID) -> bool {
+fn win_apply_owner_ace(path: &Path, sid: windows::Win32::Security::PSID) -> io::Result<()> {
     use core::ffi::c_void;
 
     use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
@@ -250,7 +248,8 @@ fn win_apply_owner_ace(path: &Path, sid: windows::Win32::Security::PSID) -> bool
         SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
     };
     use windows::Win32::Security::{
-        ACL, DACL_SECURITY_INFORMATION, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        ACL, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT,
     };
     use windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
     use windows::core::PWSTR;
@@ -279,19 +278,19 @@ fn win_apply_owner_ace(path: &Path, sid: windows::Win32::Security::PSID) -> bool
     #[expect(unsafe_code, reason = "Win32 FFI — build the new DACL")]
     let build = unsafe { SetEntriesInAclW(Some(&entries), None, &raw mut new_dacl) };
     if build != ERROR_SUCCESS {
-        return false;
+        return Err(win32_error(build));
     }
 
     let mut wide = path_to_wide(path);
     // SAFETY: `wide` is a mutable null-terminated UTF-16 buffer; `new_dacl` is
     // a valid ACL from `SetEntriesInAclW`. Owner/group are unchanged (`None`);
-    // only the DACL is set, unprotected (inherited ACEs preserved).
+    // only the DACL is set, protected (no entry is inherited from the parent).
     #[expect(unsafe_code, reason = "Win32 FFI — apply the DACL to the path")]
     let set = unsafe {
         SetNamedSecurityInfoW(
             PWSTR(wide.as_mut_ptr()),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             None,
             None,
             Some(new_dacl),
@@ -308,7 +307,11 @@ fn win_apply_owner_ace(path: &Path, sid: windows::Win32::Security::PSID) -> bool
         tracing::warn!(error = %err, "LocalFree refused an access-control list; it stays allocated");
     }
 
-    set == ERROR_SUCCESS
+    if set == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(win32_error(set))
+    }
 }
 
 #[cfg(test)]
