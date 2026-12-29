@@ -4,16 +4,42 @@
 (the `doc-links` gate) or directly with `python3 scripts/ci/check_doc_links_test.py`.
 
 Each case builds a small git repository in a temporary directory and checks it.
+
+The gate runs inside git hooks, and git hands a hook the repository it is
+working on through environment variables (`GIT_INDEX_FILE`, `GIT_DIR`, ...).
+Those describe the invoking repository, not a case's scratch repository: with
+`GIT_INDEX_FILE` set to an absolute path (git does that for `git commit <path>`
+and `git commit --only`), a case's `git add` wrote into the index of the commit
+in progress.  Every case therefore runs without them (`without_git_variables`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
+from unittest import mock
 
 from check_doc_links import check_repository, heading_ids, slug_base
+
+
+@contextlib.contextmanager
+def without_git_variables() -> Iterator[None]:
+    """Run the block without the variables git sets to name one repository
+    (the list is git's own: `git rev-parse --local-env-vars`)."""
+    local = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    kept = {name: value for name, value in os.environ.items() if name not in local}
+    with mock.patch.dict(os.environ, kept, clear=True):
+        yield
 
 
 def repository(files: dict[str, str], ignore: str = "") -> tempfile.TemporaryDirectory:
@@ -43,6 +69,20 @@ def messages(files: dict[str, str], ignore: str = "", untracked: dict[str, str] 
 
 
 class DocLinkCases(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = without_git_variables()
+        scratch.__enter__()
+        self.addCleanup(scratch.__exit__, None, None, None)
+
+    def test_a_case_does_not_touch_the_repository_of_the_hook_it_runs_in(self) -> None:
+        with tempfile.TemporaryDirectory() as outer:
+            index = Path(outer) / "index-of-the-commit-in-progress"
+            with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(index)}):
+                with without_git_variables():
+                    found = messages({"README.md": "[a](a.md)\n", "a.md": "# A\n"})
+            self.assertEqual(found, [])
+            self.assertFalse(index.exists(), "a case wrote into the invoking repository's index")
+
     def test_a_good_link_and_anchor_pass(self) -> None:
         found = messages(
             {
