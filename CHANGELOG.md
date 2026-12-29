@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - mft: `VolumeHandle::read_runs(runs, size)` reads the clusters of a run list from an open volume and returns exactly `size` bytes: sparse runs read as zeroes, runs past `size` are not read. Each read carries its own offset, so it works on a handle from the Access Broker and on one opened by device path alike; a caller no longer needs `raw_handle()` and a seek for it. A negative cluster number, a cluster size of zero and a length that overflows are `InvalidData` errors
+- security: `uffs_security::process::process_state(pid)` answers `Running`, `Inaccessible` or `Gone` for a process id, on Windows, Linux and macOS. A process that has exited and whose parent has not collected it yet is `Gone` (Linux and macOS), where `kill(pid, 0)` alone still finds it. The daemon's PID-file check, the client's autostart and daemon control, the MCP server check and the runtime-directory sweep all ask this one function; the MCP check no longer starts `kill` or `tasklist` for it
 
 ### Changed
 

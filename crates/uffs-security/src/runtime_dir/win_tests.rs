@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2025-2026 SKY, LLC.
 
-//! Tests for the Windows runtime-file backend and its liveness probe.
+//! Tests for the Windows runtime-file backend.
 //!
 //! The cross-platform contract (`create_owner_only` round trip,
 //! `AlreadyExists` on a second create, the orphan sweep against a fake
@@ -27,41 +27,6 @@ fn short_lived_process() -> std::process::Command {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     command
-}
-
-#[test]
-fn own_process_is_alive() {
-    assert!(is_pid_alive(std::process::id()));
-}
-
-#[test]
-fn exited_process_is_not_alive_while_somebody_still_holds_a_handle_to_it() {
-    // An exited process can still be opened for as long as any handle to it
-    // is open (its parent's, a monitoring tool's). Being able to open it
-    // must not read as "alive", or its runtime directory is never swept.
-    let mut child = short_lived_process().spawn().expect("spawn");
-    let status = child.wait().expect("wait for the child");
-    assert!(status.success(), "listing tests exits cleanly");
-
-    assert!(
-        !is_pid_alive(child.id()),
-        "the process has exited; an open handle to it does not make it alive"
-    );
-}
-
-#[test]
-fn system_process_counts_as_alive() {
-    // pid 4 is the System process on every Windows. An ordinary user is
-    // denied access to it (which must read as "alive"); an administrator
-    // can open it.
-    assert!(is_pid_alive(4));
-}
-
-#[test]
-fn pid_that_cannot_exist_is_not_alive() {
-    // Pids are multiples of four; `u32::MAX` is not one and is far beyond
-    // any pid Windows hands out.
-    assert!(!is_pid_alive(u32::MAX));
 }
 
 #[test]

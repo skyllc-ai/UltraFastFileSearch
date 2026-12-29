@@ -180,28 +180,7 @@ pub fn parse_mcp_pid_file_full() -> Option<McpPidInfo> {
 #[must_use]
 pub fn is_mcp_server_running() -> Option<u32> {
     let (pid, _ts) = parse_mcp_pid_file()?;
-    is_process_alive(pid).then_some(pid)
-}
-
-/// Check if a process is alive (platform-specific).
-#[must_use]
-fn is_process_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-    #[cfg(not(unix))]
-    {
-        std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .output()
-            // AUDIT-OK(bytes): tasklist substring PID check; lossy can only fail the
-            // match (fail-safe). (WI-4.3 follow-up)
-            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
-    }
+    uffs_security::process::process_state(pid)
+        .is_running()
+        .then_some(pid)
 }

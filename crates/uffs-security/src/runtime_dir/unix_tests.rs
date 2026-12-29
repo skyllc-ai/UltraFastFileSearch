@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2025-2026 SKY, LLC.
 
-//! Tests for the Unix liveness probe behind `UnixRuntimeDir`.
+//! Tests for the orphan sweep of `UnixRuntimeDir` against real processes.
 //!
-//! The orphan sweep built on it is covered in `runtime_dir/tests.rs`
-//! (`default_runtime_dir_sweeps_with_real_liveness_probe`).
+//! The sweep against a fake liveness oracle is covered in
+//! `runtime_dir/tests.rs`; the probe itself in `process/unix_tests.rs`.
 
 use super::*;
 
@@ -21,31 +21,6 @@ fn exited_pid() -> u32 {
     let status = child.wait().expect("reap the child");
     assert!(status.success(), "listing tests exits cleanly");
     pid
-}
-
-#[test]
-fn own_process_is_alive() {
-    assert!(is_pid_alive(std::process::id()));
-}
-
-#[test]
-fn exited_and_reaped_process_is_not_alive() {
-    assert!(!is_pid_alive(exited_pid()));
-}
-
-#[test]
-fn process_we_may_not_signal_still_counts_as_alive() {
-    // pid 1 (launchd / init) always exists. For an ordinary user the probe
-    // gets `EPERM`, which must read as "alive"; for root the signal check
-    // simply succeeds.
-    assert!(is_pid_alive(1));
-}
-
-#[test]
-fn pid_outside_the_platform_pid_range_is_not_alive() {
-    // `u32::MAX` does not fit `pid_t`; it must not wrap to `-1`, which
-    // `kill` reads as "every process".
-    assert!(!is_pid_alive(u32::MAX));
 }
 
 #[test]
