@@ -271,19 +271,23 @@ mod tests {
     }
 
     /// `uffs -- <PATTERN>`: after `--` a token that looks like a flag is the
-    /// pattern. Without a daemon the search fails at connect, but never with
-    /// the parser's unknown-flag / did-you-mean error.
+    /// pattern.  Two such tokens are therefore two patterns, which the CLI
+    /// refuses itself: the answer names the second one as an argument too
+    /// many, and neither as an unknown flag.
     ///
-    /// The test needs a machine without a daemon older than 0.6.48: one that
-    /// is running answers the search itself, and it does not know `--`.
+    /// A line the CLI accepts would go on to a daemon, and what a daemon
+    /// answers depends on which one runs on the machine; this line stops in
+    /// the CLI.  That an accepted line passes is pinned beside the check, in
+    /// `commands::search::run`.
     #[test]
     fn double_dash_pattern_is_not_parsed_as_a_flag() {
-        let output = run_cli("double_dash", &["--", "--updat"]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("not a known search flag") && !stderr.contains("Unknown flag"),
-            "a pattern after -- must not be read as a flag: {stderr}"
+        let output = run_cli("double_dash", &["--", "--updat", "--bogus"]);
+        assert!(!output.status.success(), "two patterns must fail");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim_end(),
+            "Error: Unexpected argument: '--bogus'"
         );
+        assert!(output.stdout.is_empty(), "nothing goes to stdout");
     }
 
     #[test]
@@ -292,61 +296,6 @@ mod tests {
             "daemon_start_unknown",
             &["--daemon", "start", "--idle-timeout", "0"],
             &["does not take `--idle-timeout`"],
-        );
-    }
-
-    // ── --name-only tests ───────────────────────────────────────────
-    //
-    // The shared parser decides; the CLI runs it before it contacts a
-    // daemon.  An accepted line then goes on to the daemon (in the test
-    // environment: a connect error), so these only assert that the
-    // validation error is absent.
-
-    #[test]
-    fn name_only_accepts_plain_literal() {
-        // Should not error with "--name-only cannot be used with path
-        // patterns". The command will fail because no daemon is running,
-        // but the validation error should not appear.
-        let output = run_cli("name_only_plain", &[
-            "hallo",
-            "--name-only",
-            "--mft-file",
-            "nonexistent.bin",
-        ]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("--name-only cannot be used with path patterns"),
-            "plain literal should be accepted with --name-only"
-        );
-    }
-
-    #[test]
-    fn name_only_accepts_glob_pattern() {
-        let output = run_cli("name_only_glob", &[
-            "*.txt",
-            "--name-only",
-            "--mft-file",
-            "nonexistent.bin",
-        ]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("--name-only cannot be used with path patterns"),
-            "glob should be accepted with --name-only"
-        );
-    }
-
-    #[test]
-    fn name_only_accepts_regex_with_backslash_escapes() {
-        let output = run_cli("name_only_regex", &[
-            r">.*\.(jpg|png)",
-            "--name-only",
-            "--mft-file",
-            "nonexistent.bin",
-        ]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("--name-only cannot be used with path patterns"),
-            "regex patterns (starting with >) should be accepted with --name-only"
         );
     }
 }
