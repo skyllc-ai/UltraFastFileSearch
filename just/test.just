@@ -307,6 +307,19 @@ gen-fast:
 fast-drift:
     @cargo run -q --release -p uffs-gen-hooks -- --target pre-commit --check
 
+# Write the fuzz crate's `Cargo.lock` again from the workspace's.
+#
+# `crates/uffs-mft/fuzz` is a workspace of its own, with its own lock.
+# Starting from a copy of the root `Cargo.lock`, cargo keeps the version
+# of every package the fuzz crate needs, drops the rest, and resolves
+# only what the fuzz crate adds (libfuzzer-sys, arbitrary).  Run it
+# after anything that changes `Cargo.lock` (`cargo update`, a version
+# bump); the `fuzz-lock` gate fails until the two agree.
+fuzz-lock:
+    cp Cargo.lock crates/uffs-mft/fuzz/Cargo.lock
+    cargo metadata --format-version 1 --manifest-path crates/uffs-mft/fuzz/Cargo.toml > /dev/null
+    python3 -B scripts/ci/check_fuzz_lock.py
+
 # Host-only on purpose — Windows (`lint-*-windows`) and Linux-in-Docker
 # (`lint-ci-linux`) are separate recipes.  They will be wired into this
 # sweep after their backlogs converge to zero (Phase W5 of the

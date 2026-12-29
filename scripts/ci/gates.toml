@@ -790,7 +790,7 @@ equivalent strict clippy NATIVELY on `windows-latest`.
 [[gate]]
 id = "typos"
 label = "typos spell-check"
-command = ["typos", "."]
+command = ["typos", "--hidden", "."]
 tiers = ["pre-commit", "pre-push"]
 gate_when = "always"
 hard = false
@@ -801,6 +801,9 @@ order = 50
 notes = """
 Cheap workspace-wide spell-check.  Soft-skip with install hint when
 `typos` is missing (dev-loop nicety, not a hard prerequisite).
+`--hidden`: typos skips dot-folders by default, which left
+`.github/workflows/` (and `.cargo/`, `.config/`) unread.  Ignored
+paths stay out as before.
 """
 
 [[gate]]
@@ -870,6 +873,34 @@ link of the manual has no target in the joined document: the things that
 would otherwise stop the PDF at release time.  It renders nothing (no
 md2html, no browser).  `--self-test` runs the script's own cases
 (`scripts/docs/build_manual_test.py`) first.  Local hooks only.
+"""
+
+[[gate]]
+id = "fuzz-lock"
+label = "Fuzz crate lockfile holds the workspace's dependency versions"
+command = ["python3", "-B", "scripts/ci/check_fuzz_lock.py", "--self-test"]
+tiers = ["pre-commit", "pre-push"]
+gate_when = "always"
+hard = true
+tool = "python3"
+expected_runtime_secs = 1
+bucket = "bg"
+order = 68
+notes = """
+`crates/uffs-mft/fuzz` is a workspace of its own (cargo-fuzz needs
+that), so it has its own `Cargo.lock`.  `cargo vet`, `cargo deny` and
+the tests read the root `Cargo.lock`; without this gate the weekly fuzz
+job would build whatever versions cargo resolved that day, none of them
+vetted.  The gate fails when a package the two locks share differs in
+version, source or checksum, or when the fuzz lock no longer satisfies
+the manifests (`cargo metadata --locked`; after a version bump the
+workspace crates in it are a version behind).  A package only the fuzz
+crate needs (libfuzzer-sys, arbitrary) is not in the root lock and is
+not compared.  `just fuzz-lock` writes the fuzz lock again from the root
+one; run it after anything that changes `Cargo.lock`.  `--self-test`
+runs the checker's own cases (`scripts/ci/check_fuzz_lock_test.py`)
+first.  Local hooks only; the fuzz job itself refuses a lock that does
+not fit (`tier-2.yml`).
 """
 
 [[gate]]

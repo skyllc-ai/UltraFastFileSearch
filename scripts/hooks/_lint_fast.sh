@@ -115,7 +115,7 @@ fi
 spawn "file-size" bash scripts/ci/check_file_size_policy.sh
 
 if command -v typos >/dev/null 2>&1; then
-    spawn "typos" typos .
+    spawn "typos" typos --hidden .
 fi
 
 if command -v reuse >/dev/null 2>&1; then
@@ -125,6 +125,8 @@ fi
 spawn "doc-links" python3 -B scripts/ci/check_doc_links.py --self-test
 
 spawn "manual-joins" python3 -B scripts/docs/build_manual.py --self-test --check
+
+spawn "fuzz-lock" python3 -B scripts/ci/check_fuzz_lock.py --self-test
 
 if has_staged_toml_nonvet && command -v taplo >/dev/null 2>&1; then
     # shellcheck disable=SC2086
