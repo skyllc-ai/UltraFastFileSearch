@@ -29,6 +29,13 @@ target-dir = "target"
 # replaced it (`could not execute process .../scripts/dev/rustc-wrapper`,
 # its weekly runs up to 2026-12-28).
 # To use sccache, opt in on your machine: `export RUSTC_WRAPPER=sccache`.
+# Not on Windows for a full build, as of nightly-2026-12-29: cargo passes
+# one `-L dependency=` path per dependency (290 for polars-lazy), which
+# puts that crate's rustc command line at 32.9K characters, over Windows'
+# 32,767. Cargo then hands the arguments over in a file, which rustc reads
+# and sccache expands again, so sccache's own start of rustc fails with
+# `The filename or extension is too long. (os error 206)`. Without the
+# wrapper the same build passes.
 incremental = false
 
 [net]
