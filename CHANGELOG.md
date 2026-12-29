@@ -14,11 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.48] - 2026-12-29
+
 ### Changed
 
 - docs: the user manual reads as a handbook: `docs/user-manual/README.md` is its entry (the chapters in reading order), every chapter has one shape, the glossary is one alphabetical table, and the MFT capture runbook moved to `docs/architecture/`
 - docs: the manual checked against the code: `--sort` directions, name (not path) matching, descendants, output formats, the TUI, the daemon's sockets, logs and cache, aggregation, MCP host configuration, updating, uninstalling and troubleshooting
-
 - cli: `uffs --daemon start` and `load` refuse a flag they do not take; `--mft-file` and `--drive` may be repeated (each adds); `restart` takes no flags
 - cli: `uffs --stats` takes `--data-dir` and `--mft-file` only (the `PATH` argument and `--top` did nothing); the search parser refuses `--query-mode`, `--no-bitmap`, `--debug-tree`, `--chaos-seed` and `--reserved-allocated`, which it accepted and ignored
 - cli: `uffs --agg --help` lists all twelve presets, from the table the parser accepts
@@ -26,6 +27,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - daemon: tracing setup reports each fallback (bad log filter, log dir not creatable, subscriber already set) on stderr instead of dropping it
 - release: `uffs-watchdog` ships in every Windows zip (and as a raw binary, and in the WinGet alias list); `uffs --update` replaces it and stops it first, `uffs --uninstall` stops and removes it
 - hooks: a `doc-links` gate (pre-commit and pre-push, local only) checks every relative Markdown link and heading anchor in the repository against the tracked tree
+- release: the user manual is attached to every release as one PDF, `UFFS-User-Manual-<tag>.pdf` (#650). `just manual-pdf` builds it locally: `scripts/docs/build_manual.py` joins the chapters in the order the manual's README lists them and `md2html` prints the result. A `manual-joins` gate (pre-commit and pre-push, local only) fails when a chapter is missing from that list or a link has no target in the joined document
+- release: the release notes no longer tell Intel Mac users to run the arm64 build under Rosetta 2 (Rosetta runs Intel code on Apple silicon, not the reverse); they point at building from source
+- deps: every dependency is at its latest release, with one new major, `windows` 0.101. Four are held, each with its reason and date in `Cargo.toml`: `reqwest` 0.12 and `sysinfo` 0.39 because polars 0.55.2 requires those lines; `smallvec` on 1.x because the review of 2.0.0 found a use-after-free reachable from safe code in its `Splice` (nothing here calls it, but it was not certified); `mimalloc` on 0.1.x because 3.7.3 is the first release under a new publisher and its C sources, which add a profiler that writes files when an environment variable is set, were not read line by line
+- release: two additions, both off until a repository variable switches them on, and with both off a release is built and published as before. `LANE_BREW`: each release updates a Homebrew formula in the tap (`brew-publish.yml`, template `packaging/homebrew/uffs.rb`: macOS on Apple silicon and Linux on x86-64). `LANE_CODESIGN`: `release.yml` leaves the release a draft, and `just release-sign-macos vX.Y.Z` on the owner's Mac verifies the draft, signs its macOS binaries with the Developer ID, has Apple notarize them, replaces those assets and the checksum lists, and publishes. No Apple certificate or credential is stored in the repository or its secrets. The owner's checklist is `docs/release-signing-and-homebrew.md`
+- update: `uffs --update` and `uffs --uninstall` recognise a Homebrew install (programs linked from a `Cellar/uffs` keg), leave its files alone and name `brew upgrade uffs` and `brew uninstall uffs`
+- hooks: a `release-scripts` gate (pre-push, local only) runs the release scripts' own cases (`scripts/release/`: the checksum lists, the reproducible macOS archives, the signing step against stand-ins for `gh`, `codesign` and the notary service)
+- toolchain: `nightly-2026-12-29` (rustc 1.103). Unix domain sockets on Windows are stable there, so the daemon no longer enables a feature gate for them
+- mft: each `uffs-mft` subcommand keeps its flags in a struct of its own, and `save` and `load` hand their handlers a mode instead of a row of booleans. The help text of all 28 subcommands is unchanged
+- api: `uffs_mft::CacheStatus::Fresh` holds a boxed `FreshCache`, and `uffs_broker_protocol`'s `SnapshotManagerRequest::Create` a boxed `CreateSnapshotLease`. Both were several times the size of their sibling variants; the wire format is unchanged
+- security: `uffs-security` keeps each platform's code in a file named for it (`win.rs`, `unix.rs`, `macos.rs`, `linux.rs`), and its tests kill every mutant cargo-mutants makes on Windows, macOS and Linux (0 missed, 0 timeouts; `mutants.toml` has no exclusion list any more). `FileLock` takes the same whole-file lock through the standard library, which removes its three unsafe blocks; `paths_identical` answers on Windows (volume serial and file index) instead of `Unsupported`; a `LocalFree` that Windows refuses is logged instead of ignored; the docs of the Windows permission helpers say what they do (an added ACE for the user next to the inherited ones, not a protected DACL)
+- ci: the weekly Tier 2 mutation test and fuzz jobs are hard gates. Mutation testing has a Windows and a Linux leg, each leaving out only the platform files it cannot compile; the fuzz job builds with the pinned nightly instead of whatever `+nightly` resolved to that week. Both were `continue-on-error`, so their failures never failed a run or reached the notifier
+- ci: the fuzz crate has a committed `Cargo.lock`, and a `fuzz-lock` gate (pre-commit and pre-push) holds every package it shares with the root `Cargo.lock` to the same version, source and checksum; `just fuzz-lock` rewrites it. The weekly fuzz job used to build whatever versions cargo resolved that day, none of them covered by `cargo vet`; it now refuses a lock that does not fit the manifests
+- mft: the two fuzz harnesses check what the parsers return instead of discarding it: `parse_record` is the base record of `parse_record_full`, a base record carries the record number it was parsed for, `parse_record_zero_alloc` is fixup followed by `parse_record_full`, and `apply_fixup` accepts only a `FILE` record and changes nothing but the last two bytes of a sector. A minimised corpus of 321 inputs is committed (`crates/uffs-mft/fuzz/corpus/`), so a weekly run starts from its coverage; without seeds `fuzz_apply_fixup` never got past its header checks
+- hooks: the spelling gate reads dot-folders too (`typos --hidden`), so `.github/workflows/`, `.cargo/` and `.config/` are spell-checked
+- ci: every workflow installs the pinned toolchain with `rustup toolchain install` instead of as a side effect of `rustup show`, which rustup 1.29 announces it will stop doing
 
 ### Fixed
 
@@ -53,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - search: a parked drive is woken for `--ext` when a file with that extension arrived after it parked; the names of changes journaled for a parked drive are kept beside its bloom and both are asked
 - search: the cache the journal loop saves carries the bloom and the path trie of the records it saves; they were written as they stood before the changes since the last compaction, so a restart skipped a drive for a name created since
 - cli: a pattern or a flag value that still has single quotes around it is refused with the reason (`--sep ';'` or `'*.log'` typed in `cmd.exe`, which does not treat `'` as a quote); the search used to run with the quote characters in the value, which gave `';'` between CSV columns and no match for the pattern (#650)
+- cli: a search command line that is refused (an unknown flag, a missing value, a value still in single quotes) is refused by `uffs` itself, before a daemon is contacted or started. It used to be sent to the daemon first, so the answer waited for a cold start, and a daemon of an older version still running did not refuse it
 - cli: rows the command line formats itself read `--sep`, `--quotes`, `--header`, `--pos`, `--neg` and `--tz-offset` from the shared parser: `--sep TAB` is a tab and `--header no` is no header there too, as in the daemon's writer
 - docs: a Quoting section says what to write in PowerShell, `cmd.exe` and bash; the CSV example uses `--sep ";"`, which all three read the same; the exclude chapter says that `--exclude` looks at the name only and shows `--not-in-path` for leaving out a folder such as the Recycle Bin (#650)
 - ci: Dependabot's cargo updates can resolve the workspace: `.cargo/config.toml` names no `rustc-wrapper`. Its container holds the manifests and that file only, so the in-repo sccache shim did not exist there and every weekly run failed. sccache is opt-in per machine (`RUSTC_WRAPPER=sccache`); the shim scripts and the workflows' overrides of it are gone
@@ -60,7 +77,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: the nightly canary's macOS job runs again. It asked for the `macos-14` image, which GitHub retired; the job ended in its first second, the run concluded `cancelled`, and the canary's clippy failures on Linux and Windows went unreported from 2026-11-09 on
 - ci: the failure notifier files an issue for a run that concluded `cancelled` when a job in it failed or GitHub ended one (time limit, retired image, no runner); it used to act on `failure` only. A run a person or a newer push cancelled is still skipped
 - ci: the transient-failure rerun also watches the canary, the release cache warm and the crates.io dry-run, and reads a job's annotations: a job GitHub could not give a runner has no log, so the macOS cache warm of 2026-12-14 was filed as a genuine failure (#651) and never retried
+- ci: a failed job fails its run in CodeQL, in the release cache warm, and in the release's Defender scan step and its WinGet and crates.io dispatch jobs. Each carried `continue-on-error`, so the run concluded `success` and neither the notifier nor the rerun saw it. The Defender step still reports a flagged binary without failing, which is now the script's own doing
 - ci: the Tier 2 fuzz job has 90 minutes and builds in a step of its own. A cold build takes 33 minutes and the two fuzz budgets 30, so with the limit at 60 the job was ended while saving its cache and the next week was cold again
+- daemon: on Windows the runtime directory of a daemon that had exited was kept for as long as any process held a handle to it (`OpenProcess` succeeds on such a process, and success was read as alive). The probe now asks whether the process handle is signalled. It also reads a process as dead only when Windows says no such process exists; an open that failed for another reason than access denied used to read as dead, and the directory of a live daemon was swept
+- hooks: `git commit <path>` and `git commit --only` pass the `doc-links` gate. Its own test cases inherited the hook's `GIT_INDEX_FILE` and wrote their scratch files into the index of the commit in progress, after which the gate reported every link in the tree as untracked
+- ci: the anti-pattern gate's rule against writing key material with `std::fs::write` covers the keystore's per-platform files, not only `keystore.rs`
+- mft: `uffs-mft <subcommand> --help` prints its examples under `Examples:`, one command per line, and the formats of `load` and the read modes of `read` one per line. Sixteen subcommands printed them as one run-on paragraph with the Markdown fence markers in it
+- mft: `uffs-mft load --debug-tree` on an IOCP capture is an error (the flag was accepted and then ignored), and the refusal a Windows-only subcommand gives on macOS and Linux names every subcommand that does work there
 - deps: `serde_json` 1.0.157 and `url` 2.5.9 for their security advisories (RUSTSEC-2026-0592, -0649, -0650, -0659); `serde` 1.0.230 and `pin-project-lite` 0.2.19 replace yanked versions
 - deps: `chrono` is listed as unmaintained (RUSTSEC-2026-0543) with no version to move to; Polars and rmcp require it, and `deny.toml` ignores it with the reason and the condition for removing it
 
@@ -2989,7 +3012,9 @@ thin clients over a unified `uffsd` process.
 ### Fixed
 - Various MFT parsing edge cases
 
-[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.46...HEAD
+[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.48...HEAD
+[0.6.48]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.47...v0.6.48
+[0.6.47]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.46...v0.6.47
 [0.6.46]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.45...v0.6.46
 [0.6.45]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.44...v0.6.45
 [0.6.44]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.43...v0.6.44
