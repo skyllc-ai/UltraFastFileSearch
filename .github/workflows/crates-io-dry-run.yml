@@ -151,11 +151,11 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        # `rustup show` reads `rust-toolchain.toml` and installs the
+        # `rustup toolchain install` reads `rust-toolchain.toml` and installs the
         # exact channel + components pinned there.  Matches the
         # convention used by the rest of UFFS's CI workflows
         # (release-plz.yml, cargo-vet-refresh.yml, pr-fast.yml).
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -112,7 +112,7 @@ lint-ci-linux:
         -w /workspace \
         -e CARGO_TERM_COLOR=always \
         rust:latest \
-        bash -lc "rustup show >/dev/null && cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings"
+        bash -lc "rustup toolchain install --no-self-update >/dev/null && cargo clippy --workspace --all-targets --all-features --no-deps -- -D warnings"
     printf "\033[0;32m✅ Linux CI lint gate passed\033[0m\n"
 
 # Cross-platform strict lint gate for Windows (cargo-xwin clippy).

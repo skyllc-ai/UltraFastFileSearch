@@ -8,7 +8,8 @@
 [toolchain]
 # Pinned nightly — single source of truth for every environment.
 # CI must NOT override this with `@nightly`; workflows install via
-# `rustup show` (which reads this file) so the pin is always honored.
+# `rustup toolchain install` (which reads this file) so the pin is always
+# honored.
 #
 # The pin lives in the `channel` key at the bottom of this block — do
 # not restate it in prose here; a duplicated date silently rots (this

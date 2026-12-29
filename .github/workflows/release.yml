@@ -406,9 +406,9 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         shell: bash
         run: |
-          # `rustup show` reads `rust-toolchain.toml` and installs the
+          # `rustup toolchain install` reads `rust-toolchain.toml` and installs the
           # exact channel + components pinned there.
-          rustup show
+          rustup toolchain install --no-self-update
 
           # Defensive: on `macos-latest` runner images the
           # `~/.cargo/bin/cargo` proxy is occasionally a stale symlink
@@ -1108,8 +1108,8 @@ jobs:
       - name: Install pinned nightly (needed by cargo-cyclonedx to read workspace)
         # cargo-cyclonedx shells out to `cargo metadata`, which requires
         # the workspace's pinned toolchain to be resolvable (rust-toolchain.toml).
-        # `rustup show` installs & activates it in one step.
-        run: rustup show
+        # `rustup toolchain install` installs & activates it in one step.
+        run: rustup toolchain install --no-self-update
 
       - name: Generate CycloneDX SBOMs for every workspace crate
         shell: bash

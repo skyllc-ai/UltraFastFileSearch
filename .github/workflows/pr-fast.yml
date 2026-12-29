@@ -223,7 +223,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -249,7 +249,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -273,7 +273,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -302,7 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -323,7 +323,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - run: cargo fmt --all -- --check
 
   # ─────────────────────────────────────────────────────────────────────
@@ -361,7 +361,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -403,7 +403,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -435,7 +435,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-clippy-no-default
@@ -467,7 +467,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-sanity
@@ -504,7 +504,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-test-build
@@ -541,7 +541,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-test-build
@@ -582,7 +582,7 @@ jobs:
           # forensics) that needs commit ancestry.
           fetch-depth: 0
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-security
@@ -665,7 +665,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: pr-fast-windows

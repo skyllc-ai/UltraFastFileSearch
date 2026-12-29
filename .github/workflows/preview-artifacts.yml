@@ -166,7 +166,7 @@ jobs:
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
       - run: rustup target add x86_64-pc-windows-msvc
 
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
@@ -258,7 +258,7 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
 
-      - run: rustup show
+      - run: rustup toolchain install --no-self-update
 
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:

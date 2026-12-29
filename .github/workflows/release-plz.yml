@@ -348,10 +348,10 @@ jobs:
       - name: Install pinned nightly (from rust-toolchain.toml)
         # release-plz internally invokes `cargo package` in worktrees
         # checked out to past tags, so the toolchain must match what
-        # the rest of CI uses.  `rustup show` reads
+        # the rest of CI uses.  `rustup toolchain install` reads
         # `rust-toolchain.toml` and installs the exact channel +
         # components pinned there.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -409,7 +409,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned nightly (from rust-toolchain.toml)
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -518,9 +518,9 @@ jobs:
         # nightly: `cargo publish` verifies by building the package, and
         # a nightly the release was never built with can fail on a new
         # lint or regression (the canary's job, not the publish's).
-        # `rustup show` reads `rust-toolchain.toml` and installs exactly
+        # `rustup toolchain install` reads `rust-toolchain.toml` and installs exactly
         # that channel, like every other job in this workflow.
-        run: rustup show
+        run: rustup toolchain install --no-self-update
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
