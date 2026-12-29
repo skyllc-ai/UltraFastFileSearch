@@ -59,22 +59,25 @@ What to expect:
 | `--neg <STR>` | `0` | Representation for false/inactive boolean attrs |
 | `--tz-offset <HOURS>` | local offset | Write dates at this offset from UTC, e.g. `--tz-offset 0` for UTC |
 
-The daemon's CSV writer also understands these names for `--sep` (in any
-case): `TAB`, `SPACE`, `NEWLINE`, `RETURN`, `DOUBLE` (`"`), `SINGLE` (`'`)
-and `NULL`.  The command line's own CSV writer, which is used in some
-cases, takes the value literally, so passing the character itself
-(`$'\t'` in bash, `` "`t" `` in PowerShell) works everywhere.
+`--sep` also takes these names (in any case): `TAB`, `SPACE`, `NEWLINE`,
+`RETURN`, `DOUBLE` (`"`), `SINGLE` (`'`) and `NULL`.  Any other value is
+used as it is, so a separator may be more than one character.
 
 ```bash
 # Tab-separated, no header
-uffs '*.log' --columns name,size,path --sep $'\t' --header false
+uffs '*.log' --columns name,size,path --sep TAB --header false
 
-# Semicolon separator, single quotes
-uffs '*.csv' --columns name,path --sep ';' --quotes "'"
+# Semicolon separator, single quotes around text
+uffs '*.csv' --columns name,path --sep ";" --quotes "'"
 
 # Boolean attributes as yes/no
 uffs '*' --attr hidden --pos yes --neg no --columns name,hidden,path
 ```
+
+Write `--sep ";"` with double quotes: they work in PowerShell, `cmd.exe`
+and bash alike.  In `cmd.exe`, `--sep ';'` hands UFFS all three
+characters, which it refuses (see
+[Quoting](cli-overview.md#quoting)).
 
 ## 3. JSON Output (NDJSON)
 

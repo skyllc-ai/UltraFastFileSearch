@@ -35,6 +35,23 @@ unless it contains a `\` or `/`.  A pattern that starts with `-` would be
 read as a flag; put `--` before it (`uffs -- --draft*`): every token after
 `--` is the pattern.  Options go before the `--`.
 
+### Quoting
+
+Quote every pattern: `*`, `?`, `|` and `>` mean something to the shell
+too.  The examples in this manual are written for PowerShell and also run
+in bash; `cmd.exe` needs double quotes.
+
+| Shell | Write | Why |
+|-------|-------|-----|
+| PowerShell | `uffs '*.log'` | Single quotes pass the text as it is.  Double quotes also work, but PowerShell replaces `$name` inside them: `"*$RECYCLE.BIN*"` arrives as `*.BIN*`. |
+| `cmd.exe` | `uffs "*.log"` | Double quotes only.  `cmd.exe` does not treat `'` as a quote, so `'*.log'` arrives with both quote characters. |
+| bash, zsh | `uffs '*.log'` | Single quotes pass the text as it is. |
+
+UFFS refuses a pattern or a flag value that still has single quotes
+around it (`--sep ';'` typed in `cmd.exe`) and says so, instead of
+searching for a name with quotes in it.  To find names that really start
+and end with `'`, use a regex: `uffs ">^'.*'$"`.
+
 ### Scope Prefixes (Everything-compatible)
 
 | Prefix | Effect | Detail |

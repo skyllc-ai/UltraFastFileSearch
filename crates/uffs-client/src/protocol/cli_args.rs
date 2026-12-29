@@ -17,8 +17,8 @@ use uffs_mft::platform::extensions_of_name_pattern;
 
 pub use super::cli_args_helpers::{CliArgsError as Error, END_OF_OPTIONS, split_end_of_options};
 use super::cli_args_helpers::{
-    CliArgsError, ExcludeAlternatives, drives_csv, flag_val, non_empty, parse_bool, parse_i32,
-    parse_size, parse_u16, parse_u32, parse_u64,
+    CliArgsError, ExcludeAlternatives, PATTERN_ARGUMENT, drives_csv, flag_val, non_empty,
+    parse_bool, parse_i32, parse_size, parse_u16, parse_u32, parse_u64, without_shell_quotes,
 };
 use super::{SearchFilterMode, SearchParams, SearchResponseMode};
 
@@ -399,12 +399,13 @@ impl RawCliArgs {
     ///
     /// # Errors
     ///
-    /// [`CliArgsError::UnexpectedArgument`] when a pattern was already given.
+    /// [`CliArgsError::UnexpectedArgument`] when a pattern was already given;
+    /// [`CliArgsError::SingleQuoted`] when it still has its single quotes.
     fn set_pattern(&mut self, operand: String) -> Result<(), CliArgsError> {
         if self.pattern.is_some() {
             return Err(CliArgsError::UnexpectedArgument { arg: operand });
         }
-        self.pattern = Some(operand);
+        self.pattern = Some(without_shell_quotes(PATTERN_ARGUMENT, operand)?);
         Ok(())
     }
 

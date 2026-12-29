@@ -122,6 +122,39 @@ pub enum CliArgsError {
     /// file name, not the path.
     #[error("--name-only cannot be used with path patterns containing '\\' or '/'")]
     NameOnlyWithPathPattern,
+    /// A value arrived with the single quotes it was typed in (`';'`,
+    /// `'*.txt'`).  `cmd.exe` does not treat `'` as a quote character, so a
+    /// command copied from a PowerShell or bash example hands the quotes to
+    /// the program: the separator becomes three characters, the pattern
+    /// matches no name.  Refused rather than searched, because the result
+    /// would be wrong without a sign of why.
+    #[error(
+        "{what}: {value} arrived with its quote characters. cmd.exe does not treat ' as a \
+         quote: write the value in double quotes, or run the command in PowerShell. (A name \
+         that itself starts and ends with ' is matched by a regex: \">^'.*'$\")"
+    )]
+    SingleQuoted {
+        /// The flag the value belongs to, or `pattern`.
+        what: String,
+        /// The value as it arrived, quotes included.
+        value: String,
+    },
+}
+
+/// What [`CliArgsError::SingleQuoted`] names a positional argument.
+pub(super) const PATTERN_ARGUMENT: &str = "pattern";
+
+/// `value`, unless it still has the single quotes it was typed in (see
+/// [`CliArgsError::SingleQuoted`]).  A lone `'` is a value: `--quotes "'"`.
+pub(super) fn without_shell_quotes(what: &str, value: String) -> Result<String, CliArgsError> {
+    let quoted = value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'');
+    if quoted {
+        return Err(CliArgsError::SingleQuoted {
+            what: what.to_owned(),
+            value,
+        });
+    }
+    Ok(value)
 }
 
 /// Returns `Some(val)` if `val` is non-empty, otherwise `None`.
@@ -136,9 +169,10 @@ pub(super) fn take_next(
     flag: &str,
     iter: &mut impl Iterator<Item = String>,
 ) -> Result<String, CliArgsError> {
-    iter.next().ok_or_else(|| CliArgsError::MissingValue {
+    let value = iter.next().ok_or_else(|| CliArgsError::MissingValue {
         flag: flag.to_owned(),
-    })
+    })?;
+    without_shell_quotes(flag, value)
 }
 
 /// Handle `--flag=val` or `--flag <val>`.
@@ -147,8 +181,10 @@ pub(super) fn flag_val(
     flag: &str,
     iter: &mut impl Iterator<Item = String>,
 ) -> Result<String, CliArgsError> {
-    cur.strip_prefix(&format!("{flag}="))
-        .map_or_else(|| take_next(flag, iter), |rest| Ok(rest.to_owned()))
+    cur.strip_prefix(&format!("{flag}=")).map_or_else(
+        || take_next(flag, iter),
+        |rest| without_shell_quotes(flag, rest.to_owned()),
+    )
 }
 
 /// Parse comma-separated drive letters.

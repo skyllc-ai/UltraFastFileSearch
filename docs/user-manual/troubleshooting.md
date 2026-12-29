@@ -88,6 +88,9 @@ uffs --daemon status -v
 | Missing files from specific drives | Drive not loaded | Check `uffs --daemon status` for loaded drives |
 | Missing `$` files | `--hide-system` given | Leave out `--hide-system` (it is off by default and hides the `$` NTFS metadata files when given) |
 | Missing directories | `--files-only` active | Remove `--files-only` or use `--dirs-only` |
+| `arrived with its quote characters` | Single quotes typed in `cmd.exe`, which passes them on | Use double quotes (`uffs "*.log"`), or run the command in PowerShell → [Quoting](cli-overview.md#quoting) |
+| A pattern with `$` finds the wrong files in PowerShell | Double quotes: PowerShell replaced `$NAME` | Use single quotes: `'*$RECYCLE.BIN*'` |
+| `--exclude` leaves the files of a folder in | `--exclude` matches the file name only | Use `--not-in-path` → [Filters §7](filters.md#7-exclude-filter) |
 
 ## 5. Stale Results
 

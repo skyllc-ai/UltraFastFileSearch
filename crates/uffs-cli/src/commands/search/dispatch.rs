@@ -64,16 +64,16 @@ struct OutputSettings<'a> {
     format: &'a str,
     /// `--columns`, or `parity` when `--parity-compat` is set.
     columns: &'a str,
-    /// `--sep`.
-    sep: &'a str,
+    /// `--sep`, with its names (`TAB`, `SPACE`, ...) resolved.
+    sep: String,
     /// `--quotes`.
-    quotes: &'a str,
+    quotes: String,
     /// `--header` (default on).
     header: bool,
     /// `--pos` parity boolean string.
-    pos: &'a str,
+    pos: String,
     /// `--neg` parity boolean string.
-    neg: &'a str,
+    neg: String,
     /// `--tz-offset` in hours.
     tz_offset: Option<i32>,
     /// Drive letters for the footer.
@@ -84,7 +84,18 @@ struct OutputSettings<'a> {
 
 impl<'a> OutputSettings<'a> {
     /// Read every output-affecting flag from `args`.
-    fn from_args(args: &'a [String]) -> Self {
+    ///
+    /// The flags the daemon's writer also reads (`--sep`, `--quotes`,
+    /// `--header`, `--pos`, `--neg`, `--tz-offset`) come from the shared
+    /// parser and the shared separator names, so a row the command line
+    /// formats itself looks like one the daemon formatted: `--sep TAB` is a
+    /// tab and `--header no` is no header on both sides.
+    ///
+    /// # Errors
+    ///
+    /// The shared parser's error when `args` are not a valid search.
+    fn from_args(args: &'a [String]) -> Result<Self> {
+        let params = uffs_client::protocol::SearchParams::from_cli_args(args)?;
         let out = arg_val(args, "--out").unwrap_or("console");
         let format = arg_val(args, "--format")
             .or_else(|| arg_val(args, "-f"))
@@ -98,12 +109,14 @@ impl<'a> OutputSettings<'a> {
         } else {
             arg_val(args, "--columns").unwrap_or("")
         };
-        let sep = arg_val(args, "--sep").unwrap_or(",");
-        let quotes = arg_val(args, "--quotes").unwrap_or("\"");
-        let header = arg_val(args, "--header").is_none_or(|val| val != "false" && val != "0");
-        let pos = arg_val(args, "--pos").unwrap_or("1");
-        let neg = arg_val(args, "--neg").unwrap_or("0");
-        let tz_offset = arg_val(args, "--tz-offset").and_then(|val| val.parse::<i32>().ok());
+        let sep = uffs_format::OutputConfig::parse_separator(
+            params.output_separator.as_deref().unwrap_or(","),
+        );
+        let quotes = params.output_quote.unwrap_or_else(|| "\"".to_owned());
+        let header = params.output_header.unwrap_or(true);
+        let pos = params.output_pos.unwrap_or_else(|| "1".to_owned());
+        let neg = params.output_neg.unwrap_or_else(|| "0".to_owned());
+        let tz_offset = params.output_tz_offset_hours;
 
         // Extract drive targets for footer.
         let drive = arg_val(args, "--drive").or_else(|| arg_val(args, "-d"));
@@ -143,7 +156,7 @@ impl<'a> OutputSettings<'a> {
             .or_else(|| opts.first())
             .map_or("*", String::as_str);
 
-        Self {
+        Ok(Self {
             out,
             format,
             columns,
@@ -155,7 +168,7 @@ impl<'a> OutputSettings<'a> {
             tz_offset,
             targets,
             pattern,
-        }
+        })
     }
 }
 
@@ -169,17 +182,17 @@ impl<'a> OutputSettings<'a> {
 ///
 /// Returns an error if writing fails.
 pub fn write_rows(rows: &[serde_json::Value], args: &[String]) -> Result<()> {
-    let cfg = OutputSettings::from_args(args);
+    let cfg = OutputSettings::from_args(args)?;
     write_native_results(
         rows,
         cfg.format,
         cfg.out,
         cfg.columns,
-        cfg.sep,
-        cfg.quotes,
+        &cfg.sep,
+        &cfg.quotes,
         cfg.header,
-        cfg.pos,
-        cfg.neg,
+        &cfg.pos,
+        &cfg.neg,
         cfg.tz_offset,
         &cfg.targets,
         core::time::Duration::ZERO,
@@ -198,17 +211,17 @@ pub(crate) fn write_rows_into<W: Write>(
     rows: &[serde_json::Value],
     args: &[String],
 ) -> Result<()> {
-    let cfg = OutputSettings::from_args(args);
+    let cfg = OutputSettings::from_args(args)?;
     render_native_results_into(
         writer,
         rows,
         cfg.format,
         cfg.columns,
-        cfg.sep,
-        cfg.quotes,
+        &cfg.sep,
+        &cfg.quotes,
         cfg.header,
-        cfg.pos,
-        cfg.neg,
+        &cfg.pos,
+        &cfg.neg,
         cfg.tz_offset,
         &cfg.targets,
         cfg.pattern,
@@ -241,3 +254,7 @@ pub(crate) fn write_aggregations(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "dispatch_tests.rs"]
+mod tests;

@@ -2,7 +2,8 @@
 // Copyright (c) 2025-2026 SKY, LLC.
 
 //! Tests for the search argument parser: the flags whose meaning the parser
-//! itself decides (`--word`, `--exclude` with `--not-contains`, `--`).
+//! itself decides (`--word`, `--exclude` with `--not-contains`, `--`), and
+//! the values it refuses (single quotes `cmd.exe` did not strip).
 
 use super::{CliArgsError, SearchParams, split_end_of_options};
 
@@ -85,4 +86,59 @@ fn removed_no_op_flags_are_unknown() {
             "{flag}: {err}"
         );
     }
+}
+
+/// The value `cmd.exe` hands over for `--sep ';'`, the pattern for
+/// `'*.csv'`: issue #650, where the CSV came out with `';'` between columns.
+#[test]
+fn a_value_still_in_single_quotes_is_refused() {
+    for args in [
+        ["*.csv", "--sep", "';'"].as_slice(),
+        ["*.csv", "--sep=';'"].as_slice(),
+        ["*", "--exclude", "'*.tmp'"].as_slice(),
+        ["*", "--out", "'out.csv'"].as_slice(),
+        ["*", "--limit", "'5'"].as_slice(),
+        ["*", "--quotes", "''"].as_slice(),
+    ] {
+        let err = parse(args).expect_err("a value in single quotes is not searched");
+        assert!(
+            matches!(&err, CliArgsError::SingleQuoted { what, value }
+                if what.starts_with("--") && value.starts_with('\'')),
+            "{args:?}: {err}"
+        );
+    }
+
+    for args in [["'*.csv'"].as_slice(), ["--", "'-draft*'"].as_slice()] {
+        let err = parse(args).expect_err("a pattern in single quotes is not searched");
+        assert!(
+            matches!(&err, CliArgsError::SingleQuoted { what, .. } if what == "pattern"),
+            "{args:?}: {err}"
+        );
+    }
+
+    let message = parse(&["*.csv", "--sep", "';'"])
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        message.starts_with("--sep: ';' arrived with its quote characters."),
+        "the message names the flag and the value: {message}"
+    );
+    assert!(message.contains("double quotes"), "{message}");
+}
+
+/// A quote character inside a value, or alone, is the user's own.
+#[test]
+fn single_quotes_that_do_not_wrap_the_value_are_kept() {
+    let quote_char = parse(&["*.csv", "--sep", ";", "--quotes", "'"]).expect("a lone quote");
+    assert_eq!(quote_char.output_quote.as_deref(), Some("'"));
+    assert_eq!(quote_char.output_separator.as_deref(), Some(";"));
+
+    let apostrophe = parse(&["*o'brien*"]).expect("an apostrophe in a name");
+    assert_eq!(apostrophe.pattern, "*o'brien*");
+
+    let leading = parse(&["'tis*"]).expect("a leading apostrophe");
+    assert_eq!(leading.pattern, "'tis*");
+
+    let regex = parse(&[">^'.*'$"]).expect("the regex for a quoted name");
+    assert_eq!(regex.pattern, ">^'.*'$");
 }

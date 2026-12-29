@@ -408,6 +408,16 @@ adds `*NEEDLE*` as one more alternative, so `--exclude '*.tmp'
 --not-contains draft` drops names that end in `.tmp` **or** contain
 `draft`.
 
+Because it looks at the name only, `--exclude` cannot drop what is
+*inside* a folder: `--exclude '*$RECYCLE.BIN*'` removes the Recycle Bin
+folder itself from the results and leaves every file in it.  To leave out
+a whole tree, filter on the path with `--not-in-path` (§8):
+
+```bash
+# Everything except what is in a Recycle Bin
+uffs '*' --not-in-path '*$RECYCLE.BIN*'
+```
+
 ## 8. Path Filter
 
 The `--in-path` flag filters by the **directory portion** of the resolved
