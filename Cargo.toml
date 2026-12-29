@@ -258,7 +258,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 # dangling reference). Nothing here calls `splice`, but a crate with a known
 # soundness defect does not get a safe-to-deploy audit. Move to 2.x when a
 # release makes those fields private again.
-smallvec = "1.16.7"
+smallvec = "2.0.0"
 zerocopy = { version = "0.8.66", features = ["derive"] }
 
 # ───── Error Handling ─────
