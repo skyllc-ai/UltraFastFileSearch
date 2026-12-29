@@ -109,17 +109,6 @@ impl IndexNameRef {
         (self.meta & (Self::IS_ASCII << Self::FLAGS_SHIFT)) != 0
     }
 
-    /// Remap the `extension_id` to a new value.
-    ///
-    /// Used during fragment merging to remap extension IDs from fragment-local
-    /// to merged-global space.
-    #[inline]
-    pub fn remap_extension_id(&mut self, new_extension_id: u16) {
-        // Clear old extension_id bits and set new ones
-        self.meta =
-            (self.meta & !Self::EXT_ID_MASK) | (u32::from(new_extension_id) << Self::EXT_ID_SHIFT);
-    }
-
     /// Returns true if this name reference is valid (not `NO_ENTRY`).
     #[inline]
     #[must_use]
@@ -437,24 +426,6 @@ impl FileRecord {
     #[must_use]
     pub const fn has_name(&self) -> bool {
         self.first_name.name.is_valid()
-    }
-
-    /// Returns true if this record has base record data (not just extension
-    /// data).
-    ///
-    /// A placeholder created by extension record processing will have a name
-    /// (from the extension) but no stdinfo (created timestamp = 0). A real base
-    /// record will have non-zero timestamps from `$STANDARD_INFORMATION`.
-    ///
-    /// This is used during fragment merging to determine which record to keep
-    /// when both have names.
-    #[inline]
-    #[must_use]
-    pub const fn has_base_data(&self) -> bool {
-        // Real base records always have a creation timestamp from
-        // $STANDARD_INFORMATION Placeholders created by extension
-        // processing have stdinfo = Default (all zeros)
-        self.stdinfo.created != 0
     }
 
     // ===== P3 Forensic Flag Accessors =====

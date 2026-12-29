@@ -5,15 +5,8 @@
 //! Split into focused submodules while preserving the legacy `io` parser
 //! surface.
 
-mod fragment;
-mod fragment_extension;
 pub(crate) mod unified;
 
-#[expect(
-    deprecated,
-    reason = "re-exporting deprecated API for backward compatibility"
-)]
-pub use fragment::parse_record_to_fragment;
 pub use unified::process_record;
 
 pub use crate::parse::{
@@ -24,10 +17,8 @@ pub use crate::parse::{
 
 #[cfg(test)]
 mod tests {
-    #[expect(deprecated, reason = "testing deprecated parse_record_to_fragment API")]
-    use super::parse_record_to_fragment;
     use super::process_record;
-    use crate::index::{MftIndex, MftIndexFragment};
+    use crate::index::MftIndex;
 
     #[test]
     fn parse_record_to_index_rejects_short_buffers() {
@@ -35,13 +26,6 @@ mod tests {
         assert!(!crate::parse::parse_record_to_index(
             &[0_u8; 3], 42, &mut index
         ));
-    }
-
-    #[test]
-    #[expect(deprecated, reason = "testing deprecated parse_record_to_fragment API")]
-    fn parse_record_to_fragment_rejects_short_buffers() {
-        let mut fragment = MftIndexFragment::with_capacity(1);
-        assert!(!parse_record_to_fragment(&[0_u8; 3], 42, &mut fragment));
     }
 
     /// Regression pin: `process_record` must persist the header's NTFS
@@ -218,33 +202,6 @@ mod tests {
         assert_eq!(direct_rec.stdinfo.usn, usn);
         assert_eq!(direct_rec.stdinfo.security_id, security_id);
         assert_eq!(direct_rec.stdinfo.owner_id, owner_id);
-    }
-
-    /// Regression pin for the same bug on the third parser: the deprecated,
-    /// currently caller-less `parse_record_to_fragment` hand-rolled its own
-    /// `$STANDARD_INFORMATION` read and always used the 36-byte NTFS 1.2
-    /// layout, so `usn`/`security_id`/`owner_id` came back zero on every
-    /// modern volume. It now shares `parse_standard_info_full` with the two
-    /// production parsers.
-    #[test]
-    #[expect(deprecated, reason = "testing deprecated parse_record_to_fragment API")]
-    fn standard_information_extended_fields_reach_the_fragment_parser() {
-        let record = v30_std_info_record();
-
-        let mut fragment = MftIndexFragment::with_capacity(1);
-        assert!(
-            parse_record_to_fragment(&record, 42, &mut fragment),
-            "the fixture record must be accepted by the fragment parser"
-        );
-        let frag_rec = fragment
-            .records
-            .first()
-            .expect("an accepted record must land in the fragment");
-
-        assert_eq!(frag_rec.stdinfo.created, V30_CREATION_TIME);
-        assert_eq!(frag_rec.stdinfo.usn, V30_USN);
-        assert_eq!(frag_rec.stdinfo.security_id, V30_SECURITY_ID);
-        assert_eq!(frag_rec.stdinfo.owner_id, V30_OWNER_ID);
     }
 
     /// Regression pin: a named `$DATA` (ADS) attribute's real `is_sparse`/
@@ -683,8 +640,8 @@ mod tests {
         }
     }
 
-    /// Run every malformed record through all three entry points; the test
-    /// passes iff none of them panics (the return value is irrelevant).
+    /// Run every malformed record through both entry points; the test
+    /// passes iff neither of them panics (the return value is irrelevant).
     fn assert_all_parsers_survive(input: &[u8]) {
         // `RecordBuilder` leaves `bytes_in_use` (header offset 24..28) at 0,
         // which makes every parser's attribute loop compute `max_offset = 0`
@@ -700,7 +657,7 @@ mod tests {
         let record = patched.as_slice();
 
         // The return value is irrelevant — reaching the end of this function
-        // at all means none of the three parsers panicked, which is the
+        // at all means neither parser panicked, which is the
         // property under test. `black_box` consumes each result so it is
         // neither an unused binding nor an under-typed `let _` discard.
         // `crate::parse::parse_record_to_index` (direct_index.rs) is the
@@ -721,11 +678,6 @@ mod tests {
             &mut unified_index,
             &mut name_buf,
         ));
-
-        let mut fragment = MftIndexFragment::with_capacity(1);
-        #[expect(deprecated, reason = "panic-resistance also covers the legacy path")]
-        let fragment_ran = parse_record_to_fragment(record, 42, &mut fragment);
-        core::hint::black_box(fragment_ran);
     }
 
     #[test]

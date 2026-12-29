@@ -39,11 +39,6 @@ pub use chunking::{ReadChunk, generate_precise_read_chunks, generate_read_chunks
 pub use extent_map::{MftExtentMap, PlannedRead};
 pub use fixup::apply_fixup;
 pub use merger::MftRecordMerger;
-#[expect(
-    deprecated,
-    reason = "re-exporting deprecated API for backward compatibility"
-)]
-pub use parser::parse_record_to_fragment;
 pub use parser::{
     ExtensionAttributes, ParseResult, ParsedColumns, ParsedRecord, StdInfoParse,
     add_missing_parent_placeholders_to_vec, create_placeholder_record, parse_record,

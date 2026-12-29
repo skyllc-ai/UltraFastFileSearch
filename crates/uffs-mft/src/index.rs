@@ -31,8 +31,6 @@ mod child_order;
 mod convert;
 mod dataframe;
 mod extensions;
-mod fragment;
-mod merge;
 mod model;
 mod path_resolver;
 mod paths;
@@ -49,7 +47,6 @@ pub use self::convert::{
     usize_to_u64,
 };
 pub use self::extensions::{ExtensionIndex, ExtensionTable};
-pub use self::fragment::MftIndexFragment;
 pub use self::model::{ChildInfo, MftIndex};
 pub use self::path_resolver::{CachedPath, PathCache, PathResolver};
 pub use self::standard_info::StandardInfo;

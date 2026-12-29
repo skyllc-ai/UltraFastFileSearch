@@ -889,7 +889,8 @@ deterministic (seeded) and runs in CI.
   (`io::parser::tests::malformed_records_do_not_panic`) feeds 8 crafted records —
   each passing the FILE-record header gate so the attribute loop runs — through
   **all three live parser entry points** (`parse_record_to_index`,
-  `process_record`, and the deprecated `parse_record_to_fragment`). The cases
+  `process_record`, and the deprecated `parse_record_to_fragment`; the third
+  was removed in v0.6.49 and the test now covers the other two). The cases
   target every edge WI-5.2 converted: first-attribute-offset past EOF, attribute
   length overrunning the record, `name_length * 2` overflow, non-resident size
   fields past EOF, reparse value-offset past EOF, zero-length attribute (loop

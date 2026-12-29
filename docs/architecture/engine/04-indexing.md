@@ -506,47 +506,32 @@ All names are stored in the contiguous `names: String` buffer. This is cache-fri
 
 ---
 
-## Fragment Merging
+## Merging Parallel Parse Results
 
-### Why Fragments?
+**Source:** `parse/merger.rs`
 
-When reading the MFT with parallel/pipelined modes, each I/O chunk is parsed into a separate `MftIndexFragment`. These fragments must be merged into a single `MftIndex`.
-
-**Source:** `index/merge.rs`
-
-### MftIndexFragment
-
-```rust
-pub struct MftIndexFragment {
-    pub records: Vec<FileRecord>,
-    pub frs_to_idx: Vec<u32>,
-    pub names: String,
-    pub links: Vec<LinkInfo>,
-    pub streams: Vec<IndexStreamInfo>,
-    pub children: Vec<ChildInfo>,
-    pub extensions: ExtensionTable,
-}
-```
-
-### Merge Algorithm
+The parallel and pipelined read modes parse each I/O chunk on a worker
+thread with `parse_record_full`, which returns one `ParseResult` per MFT
+record: a base record, an extension record, or a skip. The results of all
+chunks then go through one `MftRecordMerger`:
 
 ```rust
-pub fn merge_fragments(fragments: Vec<MftIndexFragment>, volume: char) -> MftIndex {
-    // 1. Calculate total sizes for pre-allocation
-    // 2. For each fragment:
-    //    a. Remap name offsets (adjust by cumulative names length)
-    //    b. Remap link/stream/child next_entry indices
-    //    c. Remap extension IDs (fragment-local → global)
-    //    d. Append to merged index
-    // 3. Rebuild frs_to_idx for the merged index
-    // 4. Handle extension records that reference base records in other fragments
+let mut merger = MftRecordMerger::with_capacity(estimated_records);
+for result in results {
+    merger.add_result(result);
 }
+let records: Vec<ParsedRecord> = merger.merge();
 ```
 
-Key complexity: extension records may arrive before their base records (different chunks). The merge handles this by:
-1. Creating placeholder records for unknown base FRS
-2. Merging placeholder data when the real base record is encountered
-3. Using `has_base_data()` to determine which record has the real `$STANDARD_INFORMATION`
+An extension record can arrive before its base record, because the two
+can sit in different chunks. The merger keeps records in a
+`Vec<Option<ParsedRecord>>` indexed by FRS and folds the attributes of each
+extension record into its base record in `merge()`, when every chunk has
+been seen.
+
+The index was once also built from per-chunk `MftIndexFragment`s joined by
+`MftIndex::merge_fragments`. No read mode used that path any more; it was
+removed in v0.6.49 together with its parser, `parse_record_to_fragment`.
 
 ---
 

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: no Dependabot pull request merges on its own any more. The `dependabot-auto-merge` workflow is removed: it queued every patch-level bump by itself, one full CI run each, and on the day v0.6.48 shipped it queued a bump of the publish action while that release's publish step was still to run. Bot pull requests are read and folded into the next release batch
 - ci: `taiki-e/install-action` 2.91.10 and `release-plz/action` 0.5.150 (Dependabot #656), both pins checked against the upstream tags
 
+### Removed
+
+- mft: **breaking for code that uses `uffs-mft` as a library.** The deprecated fragment parser and everything only it used are removed: `io::parse_record_to_fragment` (also exported as `io::parser::parse_record_to_fragment`), `index::MftIndexFragment`, `MftIndex::merge_fragments`, `IndexNameRef::remap_extension_id` and `FileRecord::has_base_data`. Nothing in the workspace called them; every read mode parses with `process_record` or `parse_record_full` and merges with `MftRecordMerger`. The removal follows the criteria recorded in #572: the planned consumer, `uffs-forensics`, never became part of the workspace. The code stays in the history at tag `v0.6.48`
+
 ## [0.6.48] - 2026-12-29
 
 ### Changed
