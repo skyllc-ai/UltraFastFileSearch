@@ -11,8 +11,10 @@
 //! single audited place rather than drifting across crates. Includes a
 //! per-`(exe_path, mtime)` result cache so repeated checks of the same
 //! image verify once; a replaced binary (different mtime) is a cache
-//! **miss** and is re-verified — a substituted image can never inherit
-//! an old "trusted" verdict.
+//! **miss** and is re-verified.  The key is the path and the modification
+//! time, not the content: an image put at the same path with the same
+//! modification time gets the cached verdict.  Setting that time takes the
+//! same write access to the file as replacing it.
 
 #![cfg(windows)]
 
@@ -65,36 +67,68 @@ fn store_authenticode(exe_path: &str, mtime: Option<std::time::SystemTime>, resu
     }
 }
 
-/// In-process Authenticode verification of `exe_path` via `WinVerifyTrust`.
-#[expect(unsafe_code, reason = "FFI: WinVerifyTrust signature verification")]
-fn win_verify_trust(exe_path: &str) -> bool {
-    use core::mem::size_of;
-
-    use windows::Win32::Foundation::{HWND, TRUST_E_BAD_DIGEST};
-    use windows::Win32::Security::WinTrust::{
-        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-        WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
-        WTD_UI_NONE, WinVerifyTrust,
-    };
+/// Describe the file `WinVerifyTrust` is to verify: the image at the
+/// null-terminated UTF-16 path `wide_path`, opened by the trust provider
+/// itself (no caller-supplied handle, no known subject).
+///
+/// The returned struct borrows `wide_path` through a raw pointer; the caller
+/// keeps the buffer alive for as long as the struct is in use.
+fn trust_file_info(wide_path: &[u16]) -> windows::Win32::Security::WinTrust::WINTRUST_FILE_INFO {
+    use windows::Win32::Security::WinTrust::WINTRUST_FILE_INFO;
     use windows::core::PCWSTR;
 
-    let wide: Vec<u16> = exe_path.encode_utf16().chain(core::iter::once(0)).collect();
-    let mut file_info = WINTRUST_FILE_INFO {
+    WINTRUST_FILE_INFO {
         cbStruct: u32::try_from(size_of::<WINTRUST_FILE_INFO>()).unwrap_or(0),
-        pcwszFilePath: PCWSTR(wide.as_ptr()),
+        pcwszFilePath: PCWSTR(wide_path.as_ptr()),
         ..Default::default()
+    }
+}
+
+/// Build the `WinVerifyTrust` request for the file described by `file_info`.
+///
+/// The request is what makes the check safe to run unattended inside a
+/// service:
+///
+/// * `WTD_UI_NONE` — never show a dialog, whatever the verdict.
+/// * `WTD_REVOKE_NONE` — no revocation check, so no network I/O. This is the
+///   zero default of `fdwRevocationChecks`, which is therefore left to
+///   `Default`; the tests pin the value.
+/// * `WTD_CHOICE_FILE` — verify the file itself (its embedded signature).
+/// * `WTD_STATEACTION_VERIFY` — keep the provider state until the caller's
+///   `WTD_STATEACTION_CLOSE` call releases it.
+///
+/// The returned struct borrows `file_info` through a raw pointer; the caller
+/// keeps it alive for as long as the request is in use.
+fn trust_request(
+    file_info: &mut windows::Win32::Security::WinTrust::WINTRUST_FILE_INFO,
+) -> windows::Win32::Security::WinTrust::WINTRUST_DATA {
+    use windows::Win32::Security::WinTrust::{
+        WINTRUST_DATA, WINTRUST_DATA_0, WTD_CHOICE_FILE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
-    let mut data = WINTRUST_DATA {
+
+    WINTRUST_DATA {
         cbStruct: u32::try_from(size_of::<WINTRUST_DATA>()).unwrap_or(0),
         dwUIChoice: WTD_UI_NONE,
-        fdwRevocationChecks: WTD_REVOKE_NONE,
         dwUnionChoice: WTD_CHOICE_FILE,
         Anonymous: WINTRUST_DATA_0 {
-            pFile: core::ptr::from_mut(&mut file_info),
+            pFile: core::ptr::from_mut(file_info),
         },
         dwStateAction: WTD_STATEACTION_VERIFY,
         ..Default::default()
+    }
+}
+
+/// In-process Authenticode verification of `exe_path` via `WinVerifyTrust`.
+#[expect(unsafe_code, reason = "FFI: WinVerifyTrust signature verification")]
+fn win_verify_trust(exe_path: &str) -> bool {
+    use windows::Win32::Foundation::{HWND, TRUST_E_BAD_DIGEST};
+    use windows::Win32::Security::WinTrust::{
+        WINTRUST_ACTION_GENERIC_VERIFY_V2, WTD_STATEACTION_CLOSE, WinVerifyTrust,
     };
+
+    let wide: Vec<u16> = exe_path.encode_utf16().chain(core::iter::once(0)).collect();
+    let mut file_info = trust_file_info(&wide);
+    let mut data = trust_request(&mut file_info);
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
 
     // SAFETY: `data` / `file_info` / `wide` / `action` outlive both calls; the
@@ -113,13 +147,20 @@ fn win_verify_trust(exe_path: &str) -> bool {
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     // SAFETY: same `data` / `action` from the VERIFY call; CLOSE frees its
     // state.
-    let _close: i32 = unsafe {
+    let close_status = unsafe {
         WinVerifyTrust(
             HWND::default(),
             core::ptr::from_mut(&mut action),
             core::ptr::from_mut(&mut data).cast(),
         )
     };
+    // The verdict is `status`; the CLOSE call only releases state. Its own
+    // status is recorded, not acted on: there is nothing left to release.
+    tracing::trace!(exe_path, status, close_status, "WinVerifyTrust");
 
     status != TRUST_E_BAD_DIGEST.0
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

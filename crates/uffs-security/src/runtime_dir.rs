@@ -270,81 +270,12 @@ fn parse_pid_dir_entry(entry_result: io::Result<std::fs::DirEntry>) -> Option<(P
 
 /// Unix [`RuntimeDir`] backend.
 ///
-/// Hidden inner module so the trait impl + private liveness probe
-/// share state without leaking implementation details onto the
-/// crate's public API.  Re-exported as [`UnixRuntimeDir`] below.
+/// Private module (`runtime_dir/unix.rs`) so the trait impl + private
+/// liveness probe share state without leaking implementation details onto
+/// the crate's public API.  Re-exported as [`UnixRuntimeDir`] below.
 #[cfg(unix)]
-mod unix_impl {
-    use std::fs::OpenOptions;
-    use std::io;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    use std::path::Path;
-
-    use super::{RuntimeDir, RuntimeFile, sweep_pid_directories};
-
-    /// Default Unix [`RuntimeDir`] implementation.
-    ///
-    /// `create_owner_only` opens the file with `O_CREAT | O_EXCL` and
-    /// `0o600` mode bits.  The parent directory is the caller's
-    /// responsibility (use [`crate::fs::create_secure_dir`] which
-    /// applies `0o700`).
-    ///
-    /// `cleanup_orphans` probes `kill(pid, 0)` for each `<pid>/`
-    /// subdir.  Treats `EPERM` (process exists but is owned by
-    /// another user) as alive — the conservative choice that avoids
-    /// stomping on someone else's daemon.
-    #[derive(Debug, Default, Clone, Copy)]
-    pub struct UnixRuntimeDir;
-
-    impl RuntimeDir for UnixRuntimeDir {
-        fn create_owner_only(&self, path: &Path) -> io::Result<RuntimeFile> {
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
-            Ok(RuntimeFile {
-                file,
-                path: path.to_path_buf(),
-            })
-        }
-
-        fn cleanup_orphans(&self, parent_dir: &Path) -> io::Result<usize> {
-            sweep_pid_directories(parent_dir, |pid| !is_pid_alive(pid))
-        }
-    }
-
-    /// `kill(pid, 0)` liveness probe.
-    ///
-    /// Returns `true` for alive (kill succeeded, or `EPERM` —
-    /// "exists but we lack permission to signal").  Returns `false`
-    /// for dead (`ESRCH` — "no such process") or invalid pid.
-    ///
-    /// The `EPERM` arm is the difference between this probe and the
-    /// daemon's `lifecycle::is_process_alive`: that helper treats
-    /// `EPERM` as dead because the daemon is checking whether *its
-    /// previous incarnation* is still running (same uid).  Here we
-    /// might be looking at another user's daemon, and falsely
-    /// declaring it dead would lead to deleting their tempfiles.
-    fn is_pid_alive(pid: u32) -> bool {
-        let Ok(target_pid) = libc::pid_t::try_from(pid) else {
-            return false;
-        };
-        // SAFETY: `kill(pid, 0)` is a standard POSIX liveness probe.
-        // It sends no signal — only the kernel's permission /
-        // existence check runs.
-        #[expect(unsafe_code, reason = "libc::kill FFI for liveness probe")]
-        let ret = unsafe { libc::kill(target_pid, 0_i32) };
-        if ret == 0_i32 {
-            return true;
-        }
-        let last_err = io::Error::last_os_error();
-        // EPERM = process exists but is owned by another uid.  Treat
-        // as alive (don't sweep someone else's runtime tempfiles).
-        last_err.raw_os_error() == Some(libc::EPERM)
-    }
-}
+#[path = "runtime_dir/unix.rs"]
+mod unix_impl;
 
 #[cfg(unix)]
 pub use unix_impl::UnixRuntimeDir;
@@ -355,172 +286,13 @@ pub use unix_impl::UnixRuntimeDir;
 
 /// Windows [`RuntimeDir`] backend.
 ///
-/// Hidden inner module so the trait impl + private helpers (wide
-/// path encoding, liveness probe) share state without leaking
-/// implementation details onto the crate's public API.  Re-exported
-/// as [`WindowsRuntimeDir`] below.
+/// Private module (`runtime_dir/win.rs`) so the trait impl + private
+/// helpers (wide path encoding, liveness probe) share state without
+/// leaking implementation details onto the crate's public API.
+/// Re-exported as [`WindowsRuntimeDir`] below.
 #[cfg(windows)]
-mod windows_impl {
-    use std::ffi::OsStr;
-    use std::fs::File;
-    use std::io;
-    use std::os::windows::ffi::OsStrExt as _;
-    use std::os::windows::io::FromRawHandle as _;
-    use std::path::Path;
-
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::Storage::FileSystem::{
-        CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE,
-        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_MODE,
-    };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::core::PCWSTR;
-
-    use super::{RuntimeDir, RuntimeFile, sweep_pid_directories};
-
-    /// Default Windows [`RuntimeDir`] implementation.
-    ///
-    /// `create_owner_only` opens the file via `CreateFileW` with:
-    ///
-    /// * Access mask: `FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE`
-    ///   (`DELETE` is required for `FILE_FLAG_DELETE_ON_CLOSE`).
-    /// * Share mode: `0` (no sharing — kernel rejects all other `CreateFileW`
-    ///   calls for this path).
-    /// * Security attributes: `NULL` — file inherits the parent directory's
-    ///   owner-only DACL set by [`crate::fs::create_secure_dir`].
-    /// * Disposition: `CREATE_NEW` (atomic create-or-fail).
-    /// * Flags: `FILE_FLAG_DELETE_ON_CLOSE` — the kernel unlinks the file when
-    ///   the last handle drops, even on `kill -9` / blue-screen / power loss.
-    ///
-    /// `cleanup_orphans` probes
-    /// `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` for each `<pid>/`
-    /// subdir.  `ERROR_ACCESS_DENIED` is treated as alive (process exists,
-    /// ACL prohibits us).
-    ///
-    /// Belt-and-suspenders: even if the daemon crashes before
-    /// `cleanup_orphans` runs, `FILE_FLAG_DELETE_ON_CLOSE` already
-    /// vaporized the per-shard tempfiles — only the empty
-    /// `<pid>/` directory remains, which the sweep removes.
-    #[derive(Debug, Default, Clone, Copy)]
-    pub struct WindowsRuntimeDir;
-
-    impl RuntimeDir for WindowsRuntimeDir {
-        fn create_owner_only(&self, path: &Path) -> io::Result<RuntimeFile> {
-            let wide = path_to_wide(path.as_os_str());
-            let access = FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0 | DELETE.0;
-            // SAFETY: `wide` is a valid null-terminated UTF-16 buffer
-            // owned for the duration of this call; `CreateFileW`
-            // returns `Err` (not an invalid handle) on failure;
-            // `path` is the caller's responsibility to validate.
-            #[expect(unsafe_code, reason = "Win32 CreateFileW FFI")]
-            let handle_result = unsafe {
-                CreateFileW(
-                    PCWSTR(wide.as_ptr()),
-                    access,
-                    FILE_SHARE_MODE(0),
-                    None,
-                    CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE,
-                    None,
-                )
-            };
-            // Unwrap the FACILITY_WIN32 envelope so std can map the
-            // raw Win32 code to the documented `ErrorKind`
-            // (`AlreadyExists` / `PermissionDenied` per the trait
-            // contract at `RuntimeDir::create_owner_only`).
-            //
-            // `windows::core::Error::code()` returns an HRESULT.  Win32
-            // failures arrive wrapped via `HRESULT_FROM_WIN32`, which
-            // sets facility = 7 (`FACILITY_WIN32`, severity = 1) and
-            // stuffs `GetLastError()` into the low 16 bits:
-            //
-            //     0x8007_XXXX  ← XXXX = GetLastError()
-            //
-            // `io::Error::from_raw_os_error` expects the bare Win32
-            // code (not the wrapped HRESULT) — its internal
-            // `decode_error_kind` table is keyed on `ERROR_FILE_EXISTS`
-            // (80), `ERROR_ACCESS_DENIED` (5), etc., NOT on their
-            // HRESULT envelopes.  Passing the raw HRESULT instead
-            // would degrade every error to `ErrorKind::Other`, which
-            // is exactly what produced the nightly cargo-mutants
-            // baseline failure on Windows runners (`gh run 26037964594`,
-            // `runtime_dir::tests::create_owner_only_rejects_existing_file`).
-            //
-            // Non-WIN32-facility HRESULTs fall through unchanged —
-            // std has no portable kind mapping for them anyway, and
-            // `from_raw_os_error` will just preserve them verbatim.
-            let handle = handle_result.map_err(|err| {
-                let hresult = err.code().0;
-                let win32_code = if (hresult.cast_unsigned() & 0xFFFF_0000_u32) == 0x8007_0000_u32 {
-                    hresult & 0xFFFF_i32
-                } else {
-                    hresult
-                };
-                io::Error::from_raw_os_error(win32_code)
-            })?;
-            #[expect(
-                unsafe_code,
-                reason = "transfer ownership Win32 HANDLE → std::fs::File"
-            )]
-            // SAFETY: `handle` is a valid kernel handle returned by
-            // `CreateFileW`; we transfer ownership into the `File`
-            // wrapper, which closes it on drop.  No other code path
-            // observes the raw handle.
-            let file = unsafe { File::from_raw_handle(handle.0) };
-            Ok(RuntimeFile {
-                file,
-                path: path.to_path_buf(),
-            })
-        }
-
-        fn cleanup_orphans(&self, parent_dir: &Path) -> io::Result<usize> {
-            sweep_pid_directories(parent_dir, |pid| !is_pid_alive(pid))
-        }
-    }
-
-    /// `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` liveness probe.
-    ///
-    /// `OpenProcess` requires the most minimal access mask
-    /// (`PROCESS_QUERY_LIMITED_INFORMATION`) which most processes
-    /// grant by default — protected processes (Windows kernel,
-    /// security software) deny it but those PIDs aren't ours
-    /// anyway.  Closing the handle immediately is fine — we only
-    /// needed to know whether the open succeeded.
-    fn is_pid_alive(pid: u32) -> bool {
-        // SAFETY: `OpenProcess` is a well-defined Win32 API.  `pid`
-        // is an integer; the kernel validates it.  On failure the
-        // function returns `Err`, never a dangling handle.
-        #[expect(unsafe_code, reason = "Win32 OpenProcess FFI for liveness probe")]
-        let result = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
-        match result {
-            Ok(handle) => {
-                // SAFETY: `handle` was just returned by `OpenProcess`
-                // and is not aliased.  Closing balances the open.
-                #[expect(unsafe_code, reason = "CloseHandle balances OpenProcess above")]
-                let close_result = unsafe { CloseHandle(handle) };
-                if let Err(err) = close_result {
-                    tracing::debug!(pid, err = ?err, "is_pid_alive: CloseHandle failed");
-                }
-                true
-            }
-            Err(err) => {
-                // ERROR_ACCESS_DENIED = pid exists but ACL forbids us.
-                // Treat as alive (don't stomp on a protected or
-                // other-user process).  `code()` is an HRESULT
-                // (`0x80070005`), so compare against the HRESULT form:
-                // the bare Win32 value 5 never matched, and a live
-                // process we may not open read as dead, its runtime
-                // directory swept as an orphan.
-                err.code() == windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult()
-            }
-        }
-    }
-
-    /// Encode an `OsStr` as a null-terminated UTF-16 buffer.
-    fn path_to_wide(path: &OsStr) -> Vec<u16> {
-        path.encode_wide().chain(Some(0_u16)).collect()
-    }
-}
+#[path = "runtime_dir/win.rs"]
+mod windows_impl;
 
 #[cfg(windows)]
 pub use windows_impl::WindowsRuntimeDir;

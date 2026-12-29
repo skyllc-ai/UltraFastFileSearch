@@ -8,7 +8,77 @@
 //! racy across the test thread pool).  The env-driven branch is
 //! exercised by passing values directly into the pure helpers.
 
+use std::path::{Path, PathBuf};
+
 use super::*;
+use crate::test_child::{ChildTest, child_report};
+
+/// Child side of the environment-driven tests below: reports `log_dir()` and
+/// `native_log_dir()` of this process, one per line.
+#[test]
+fn child_reports_log_dirs() {
+    let Some(report) = child_report("log_dir::tests::child_reports_log_dirs") else {
+        return;
+    };
+    let lines = format!("{}\n{}", log_dir().display(), native_log_dir().display());
+    report.send(lines.as_bytes());
+}
+
+/// `(log_dir, native_log_dir)` as seen by a child process set up by
+/// `configure`.
+fn log_dirs_of<Configure>(configure: Configure) -> (PathBuf, PathBuf)
+where
+    Configure: FnOnce(ChildTest) -> ChildTest,
+{
+    let reported = configure(ChildTest::new("log_dir::tests::child_reports_log_dirs")).run();
+    let text = String::from_utf8(reported).expect("paths are UTF-8 in these tests");
+    let (resolved, native) = text.split_once('\n').expect("two lines");
+    (PathBuf::from(resolved), PathBuf::from(native))
+}
+
+#[test]
+fn log_dir_env_override_is_used_verbatim() {
+    let custom = tempfile::tempdir().expect("tempdir");
+    let wanted = custom.path().join("my logs");
+
+    let (resolved, native) = log_dirs_of(|child| child.env(LOG_DIR_ENV, &wanted));
+
+    assert_eq!(resolved, wanted, "UFFS_LOG_DIR wins");
+    assert_ne!(native, wanted, "the native location ignores the override");
+}
+
+#[test]
+fn log_dir_without_override_is_the_native_dir() {
+    let (resolved, native) = log_dirs_of(|child| child.env_remove(LOG_DIR_ENV));
+
+    assert_eq!(resolved, native);
+    assert!(
+        native.ends_with("logs") || native.ends_with("uffs"),
+        "unexpected native log dir: {}",
+        native.display()
+    );
+}
+
+#[test]
+fn log_dir_empty_override_is_ignored() {
+    let (resolved, native) = log_dirs_of(|child| child.env(LOG_DIR_ENV, ""));
+
+    assert_eq!(resolved, native, "an empty UFFS_LOG_DIR means: not set");
+    assert_ne!(resolved, Path::new(""), "never an empty path");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_native_dir_follows_the_home_directory() {
+    let home = tempfile::tempdir().expect("tempdir");
+
+    let (_, native) = log_dirs_of(|child| child.env("HOME", home.path()));
+
+    assert_eq!(
+        native,
+        home.path().join("Library").join("Logs").join("uffs")
+    );
+}
 
 #[test]
 fn native_log_dir_is_absolute_or_relative_fallback() {
@@ -84,6 +154,37 @@ mod linux {
     #[test]
     fn no_home_and_no_xdg_yields_current_dir() {
         assert_eq!(xdg_state_home(None, None), Path::new("."));
+    }
+
+    #[test]
+    fn linux_native_dir_follows_xdg_state_home_then_home() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let state = tempfile::tempdir().expect("tempdir");
+
+        let (_, from_xdg) = log_dirs_of(|child| {
+            child
+                .env("HOME", home.path())
+                .env("XDG_STATE_HOME", state.path())
+        });
+        assert_eq!(from_xdg, state.path().join("uffs").join("logs"));
+
+        let (_, from_home) =
+            log_dirs_of(|child| child.env("HOME", home.path()).env_remove("XDG_STATE_HOME"));
+        assert_eq!(
+            from_home,
+            home.path()
+                .join(".local")
+                .join("state")
+                .join("uffs")
+                .join("logs")
+        );
+
+        let (_, relative_ignored) = log_dirs_of(|child| {
+            child
+                .env("HOME", home.path())
+                .env("XDG_STATE_HOME", "relative/state")
+        });
+        assert_eq!(relative_ignored, from_home, "a relative value is ignored");
     }
 
     #[test]

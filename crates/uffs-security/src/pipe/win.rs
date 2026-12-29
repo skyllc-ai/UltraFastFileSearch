@@ -52,13 +52,14 @@
 
 use core::fmt;
 use std::io;
+use std::os::windows::io::{AsRawHandle as _, HandleOrNull, OwnedHandle};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_DUPLICATE,
+    GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE,
     TOKEN_LINKED_TOKEN, TOKEN_QUERY, TOKEN_USER, TokenLinkedToken, TokenUser,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -351,19 +352,34 @@ unsafe impl Send for OwnerOnlySd {}
 
 impl Drop for OwnerOnlySd {
     fn drop(&mut self) {
-        if !self.sd.0.is_null() {
-            // SAFETY: `self.sd` was allocated by
-            // `ConvertStringSecurityDescriptorToSecurityDescriptorW` and
-            // the only deallocator Win32 guarantees for it is `LocalFree`.
-            // After this call the pointer is nulled out below so no one can
-            // use it again.  `LocalFree` returns `HLOCAL` (Copy, no Result)
-            // so discarding its tail value is idiomatic.
-            #[expect(unsafe_code, reason = "LocalFree required for LocalAlloc'd SD")]
-            unsafe {
-                LocalFree(Some(HLOCAL(self.sd.0)))
-            };
-            self.sd.0 = core::ptr::null_mut();
+        // SAFETY: `self.sd` was allocated by
+        // `ConvertStringSecurityDescriptorToSecurityDescriptorW` (the only
+        // constructor stores the pointer of a successful conversion, so it
+        // is never null) and the only deallocator Win32 guarantees for it is
+        // `LocalFree`.  This is `drop`: nothing can use the pointer
+        // afterwards.
+        #[expect(unsafe_code, reason = "LocalFree required for LocalAlloc'd SD")]
+        let leftover = unsafe { LocalFree(Some(HLOCAL(self.sd.0))) };
+        if let Err(err) = local_free_outcome(leftover) {
+            tracing::warn!(error = %err, "LocalFree refused a security descriptor; it stays allocated");
         }
+    }
+}
+
+/// What a `LocalFree` call said: it returns null when the block was freed
+/// and the block's own handle when Windows refused it.
+///
+/// Call it straight after `LocalFree`, with what that returned: the error
+/// is the thread's last OS error.
+///
+/// # Errors
+///
+/// The system error behind a refused block, which is then still allocated.
+pub(crate) fn local_free_outcome(leftover: HLOCAL) -> io::Result<()> {
+    if leftover.0.is_null() {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
@@ -375,26 +391,37 @@ impl Drop for OwnerOnlySd {
 /// token has no linked sibling (e.g. user logged in as a primary
 /// Administrator).
 fn linked_token_user_sid() -> io::Result<String> {
-    let proc_token = open_current_process_token(TOKEN_QUERY.0 | TOKEN_DUPLICATE.0)?;
-    let linked = query_linked_token(proc_token.0)?;
-    // proc_token handle dropped (closed) by `TokenHandle` RAII below.
-    drop(proc_token);
-
-    let sid = token_user_sid_string(linked.0)?;
-    drop(linked);
-    Ok(sid)
+    let proc_token = open_current_process_token()?;
+    let linked = query_linked_token(&proc_token)?;
+    token_user_sid_string(&linked)
 }
 
 /// Resolve the current process token's user SID (no linked-token lookup).
 fn current_token_user_sid() -> io::Result<String> {
-    let token = open_current_process_token(TOKEN_QUERY.0)?;
-    let sid = token_user_sid_string(token.0)?;
-    drop(token);
-    Ok(sid)
+    let token = open_current_process_token()?;
+    token_user_sid_string(&token)
 }
 
-/// Open the current process's access token.
-fn open_current_process_token(access: u32) -> io::Result<TokenHandle> {
+/// Take ownership of a token handle a Win32 call has just returned.
+///
+/// A null handle is refused (`NotFound`), so the returned value always owns
+/// a real handle; it is closed when the value is dropped.
+///
+/// # Safety
+///
+/// `raw` must be null or an open handle that nothing else owns or closes.
+#[expect(unsafe_code, reason = "adopt a raw Win32 handle")]
+unsafe fn own_handle(raw: HANDLE) -> io::Result<OwnedHandle> {
+    // SAFETY: the caller guarantees `raw` is null or an open handle that is
+    // owned by nobody else, which is exactly `HandleOrNull`'s contract.
+    let maybe_null = unsafe { HandleOrNull::from_raw_handle(raw.0) };
+    OwnedHandle::try_from(maybe_null)
+        .map_err(|null_handle| io::Error::new(io::ErrorKind::NotFound, null_handle))
+}
+
+/// Open the current process's access token for queries (`TOKEN_QUERY`, the
+/// only access right any caller in this crate needs).
+pub(crate) fn open_current_process_token() -> io::Result<OwnedHandle> {
     let mut handle = HANDLE::default();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle that does not
     // need to be closed.
@@ -403,25 +430,25 @@ fn open_current_process_token(access: u32) -> io::Result<TokenHandle> {
     // SAFETY: `OpenProcessToken` writes a token handle into `&mut handle`
     // on success.  `current_proc` is a valid pseudo-handle.
     #[expect(unsafe_code, reason = "Win32 token FFI")]
-    let result = unsafe {
-        OpenProcessToken(
-            current_proc,
-            windows::Win32::Security::TOKEN_ACCESS_MASK(access),
-            core::ptr::from_mut(&mut handle),
-        )
-    };
+    let result =
+        unsafe { OpenProcessToken(current_proc, TOKEN_QUERY, core::ptr::from_mut(&mut handle)) };
     result.map_err(|win_err| {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("OpenProcessToken failed: {win_err}"),
         )
     })?;
-    Ok(TokenHandle(handle))
+    // SAFETY: `handle` was just returned by a successful `OpenProcessToken`
+    // and is owned by nothing else.
+    #[expect(unsafe_code, reason = "adopt the token handle")]
+    unsafe {
+        own_handle(handle)
+    }
 }
 
 /// Call `GetTokenInformation(TokenLinkedToken)` and return the linked
 /// token handle.
-fn query_linked_token(token: HANDLE) -> io::Result<TokenHandle> {
+fn query_linked_token(token: &OwnedHandle) -> io::Result<OwnedHandle> {
     let mut linked = TOKEN_LINKED_TOKEN {
         LinkedToken: HANDLE::default(),
     };
@@ -432,7 +459,7 @@ fn query_linked_token(token: HANDLE) -> io::Result<TokenHandle> {
     #[expect(unsafe_code, reason = "Win32 token FFI")]
     let result = unsafe {
         GetTokenInformation(
-            token,
+            HANDLE(token.as_raw_handle()),
             TokenLinkedToken,
             Some(core::ptr::from_mut(&mut linked).cast()),
             u32::try_from(size_of::<TOKEN_LINKED_TOKEN>()).unwrap_or(0),
@@ -446,287 +473,127 @@ fn query_linked_token(token: HANDLE) -> io::Result<TokenHandle> {
         )
     })?;
 
-    if linked.LinkedToken.is_invalid() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "TokenLinkedToken returned null handle",
-        ));
+    // SAFETY: on success `LinkedToken` is a new handle that this process
+    // owns; a null one is refused by `own_handle`.
+    #[expect(unsafe_code, reason = "adopt the linked token handle")]
+    unsafe {
+        own_handle(linked.LinkedToken)
     }
-    Ok(TokenHandle(linked.LinkedToken))
+}
+
+/// Bytes a `GetTokenInformation(TokenUser)` answer can need: a
+/// [`TOKEN_USER`] header followed by the largest SID Windows can produce.
+///
+/// Laid out as one `repr(C)` value so the buffer is big enough and aligned
+/// for the header by construction — no size probe, no length arithmetic.
+#[repr(C)]
+struct TokenUserBuffer {
+    /// The header Win32 writes first; its `User.Sid` points into
+    /// `sid_room`.
+    header: TOKEN_USER,
+    /// Room for the SID the header points to.
+    sid_room: [u8; SECURITY_MAX_SID_SIZE as usize],
+}
+
+/// The user a token was issued to, as read by
+/// `GetTokenInformation(TokenUser)`.
+pub(crate) struct TokenUserInfo {
+    /// What Win32 wrote.  Boxed because the header points into the same
+    /// value: the heap block stays where it is when this struct moves.
+    buffer: Box<TokenUserBuffer>,
+}
+
+impl TokenUserInfo {
+    /// Read the user of `token` (a token opened with `TOKEN_QUERY`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::Error`] when `GetTokenInformation` refuses the query.
+    pub(crate) fn of(token: &OwnedHandle) -> io::Result<Self> {
+        let mut buffer = Box::new(TokenUserBuffer {
+            header: TOKEN_USER::default(),
+            sid_room: [0; SECURITY_MAX_SID_SIZE as usize],
+        });
+        let mut written = 0_u32;
+        // SAFETY: the pointer / length pair describe the whole of `buffer`,
+        // which is valid for writes and aligned for `TOKEN_USER`;
+        // `&raw mut written` is a valid out-pointer.
+        #[expect(unsafe_code, reason = "Win32 token FFI")]
+        let result = unsafe {
+            GetTokenInformation(
+                HANDLE(token.as_raw_handle()),
+                TokenUser,
+                Some(core::ptr::from_mut(&mut *buffer).cast()),
+                u32::try_from(size_of::<TokenUserBuffer>()).unwrap_or(0),
+                &raw mut written,
+            )
+        };
+        result.map_err(|win_err| {
+            io::Error::other(format!("GetTokenInformation(TokenUser) failed: {win_err}"))
+        })?;
+        Ok(Self { buffer })
+    }
+
+    /// The user's SID.  The pointer is valid for as long as `self` is.
+    pub(crate) fn sid(&self) -> PSID {
+        self.buffer.header.User.Sid
+    }
 }
 
 /// Extract the user SID from a token and convert to SDDL string form.
-fn token_user_sid_string(token: HANDLE) -> io::Result<String> {
-    // Two-pass GetTokenInformation: first to size the buffer, second to
-    // fill it.  `TOKEN_USER` is variable-length (SID tail).
-    let mut required_len = 0_u32;
-    // SAFETY: size-probe call with null buffer is explicitly defined by
-    // Win32 to return ERROR_INSUFFICIENT_BUFFER and write the required
-    // length into the out-param.  We don't care about the `Err` return.
-    #[expect(unsafe_code, reason = "Win32 size probe (null buffer is documented)")]
-    let size_probe: windows::core::Result<()> = unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            None,
-            0,
-            core::ptr::from_mut(&mut required_len),
-        )
-    };
-    drop(size_probe);
-    if required_len == 0 {
-        return Err(io::Error::other(
-            "GetTokenInformation(TokenUser) returned zero required length",
-        ));
-    }
-
-    let mut buffer = vec![0_u8; required_len as usize];
-    let mut actual_len = 0_u32;
-    // SAFETY: `buffer` is sized per the probe.  Out-ptr is valid.
-    #[expect(unsafe_code, reason = "Win32 token FFI")]
-    let result = unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buffer.as_mut_ptr().cast()),
-            required_len,
-            core::ptr::from_mut(&mut actual_len),
-        )
-    };
-    result.map_err(|win_err| {
-        io::Error::other(format!("GetTokenInformation(TokenUser) failed: {win_err}"))
-    })?;
-
-    // Reinterpret the buffer head as TOKEN_USER.  The `Sid` field is a
-    // pointer into the same buffer.
-    #[expect(
-        unsafe_code,
-        reason = "reinterpret cast for Win32 variable-length struct"
-    )]
-    // SAFETY: buffer size was validated by the successful GetTokenInformation
-    // call above; reading `TOKEN_USER` at offset 0 is well-defined because
-    // that is the layout Win32 wrote.  The returned reference is bound to
-    // `buffer` via lifetime elision.
-    let token_user: &TOKEN_USER = unsafe { &*buffer.as_ptr().cast() };
-    let sid_ptr = token_user.User.Sid;
+fn token_user_sid_string(token: &OwnedHandle) -> io::Result<String> {
+    let user = TokenUserInfo::of(token)?;
 
     // Convert the SID to SDDL string form.
     let mut sid_wide = PWSTR::null();
-    // SAFETY: `ConvertSidToStringSidW` allocates the string via `LocalAlloc`;
-    // we must free it with `LocalFree`.
+    // SAFETY: `user.sid()` points into `user`, alive for the whole call;
+    // `ConvertSidToStringSidW` allocates the string via `LocalAlloc` and we
+    // free it with `LocalFree` below.
     #[expect(unsafe_code, reason = "Win32 SID conversion")]
     let conv_result =
-        unsafe { ConvertSidToStringSidW(sid_ptr, core::ptr::from_mut(&mut sid_wide)) };
+        unsafe { ConvertSidToStringSidW(user.sid(), core::ptr::from_mut(&mut sid_wide)) };
     conv_result
         .map_err(|win_err| io::Error::other(format!("ConvertSidToStringSidW failed: {win_err}")))?;
 
-    // SAFETY: `sid_wide` is a null-terminated UTF-16 string allocated by
-    // `ConvertSidToStringSidW` above — valid until we `LocalFree` it.
+    // SAFETY: `sid_wide` is a non-null, null-terminated UTF-16 string
+    // allocated by the successful `ConvertSidToStringSidW` above — valid
+    // until we `LocalFree` it.
     #[expect(unsafe_code, reason = "read null-terminated UTF-16 from Win32")]
-    let sid_string = unsafe { pwstr_to_string(sid_wide) };
+    let decoded = unsafe { sid_wide.to_string() };
 
     // SAFETY: `ConvertSidToStringSidW` documents `LocalFree` as the
-    // required deallocator for `sid_wide`.  After this call `sid_wide`
-    // is dropped by going out of scope.  `LocalFree` returns `HLOCAL`
-    // (Copy, no Result) so discarding its tail value is idiomatic.
+    // required deallocator for `sid_wide`, which is not used after this
+    // call.
     #[expect(unsafe_code, reason = "LocalFree for LocalAlloc'd SID string")]
-    unsafe {
-        LocalFree(Some(HLOCAL(sid_wide.0.cast())))
-    };
-
-    Ok(sid_string)
-}
-
-/// Read a null-terminated UTF-16 `PWSTR` into a Rust `String`.
-///
-/// # Safety
-///
-/// `ptr` must point to a valid null-terminated UTF-16 buffer; the caller
-/// must guarantee the string is terminated within an allocation they own.
-#[expect(unsafe_code, reason = "Win32 string conversion")]
-unsafe fn pwstr_to_string(ptr: PWSTR) -> String {
-    if ptr.0.is_null() {
-        return String::new();
+    let leftover = unsafe { LocalFree(Some(HLOCAL(sid_wide.0.cast()))) };
+    if let Err(err) = local_free_outcome(leftover) {
+        tracing::warn!(error = %err, "LocalFree refused a SID string; it stays allocated");
     }
-    let mut len = 0_usize;
-    loop {
-        // SAFETY: pointer arithmetic — caller guarantees we stay inside a
-        // null-terminated UTF-16 allocation, so `add(len)` is in-bounds
-        // up to and including the terminator.
-        let ch_ptr = unsafe { ptr.0.add(len) };
-        // SAFETY: `ch_ptr` is in-bounds per the caller's contract.
-        let ch = unsafe { *ch_ptr };
-        if ch == 0 {
-            break;
-        }
-        len += 1;
-    }
-    // SAFETY: `ptr.0 .. ptr.0 + len` is contiguous valid UTF-16 per the
-    // caller's contract; we do not include the trailing null.
-    let slice = unsafe { core::slice::from_raw_parts(ptr.0, len) };
-    // AUDIT-OK(bytes): the only caller decodes a SID string from
-    // `ConvertSidToStringSidW`, whose output is by specification pure ASCII
-    // (`S-1-5-21-...`). Lossy and lossless decoding are therefore identical
-    // here; `from_utf16_lossy` cannot alter a valid SID (Category 4, WI-4.2).
-    String::from_utf16_lossy(slice)
+
+    // A SID string is pure ASCII (`S-1-5-21-...`); anything that is not
+    // even valid UTF-16 is an error, never something to patch up.
+    decoded.map_err(|utf16_err| {
+        io::Error::other(format!(
+            "ConvertSidToStringSidW returned invalid UTF-16: {utf16_err}"
+        ))
+    })
 }
 
 /// FNV-1a 64-bit hash.  Not cryptographic — used only for short,
 /// collision-resistant pipe names.  Security comes from the DACL.
-const fn fnv1a_64(bytes: &[u8]) -> u64 {
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    /// FNV-1a 64-bit offset basis.
     const OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
+    /// FNV-1a 64-bit prime.
     const PRIME: u64 = 0x100_0000_01B3;
 
-    let mut hash = OFFSET;
-    let mut idx = 0_usize;
-    while idx < bytes.len() {
-        hash ^= bytes[idx] as u64;
-        hash = hash.wrapping_mul(PRIME);
-        idx += 1;
-    }
-    hash
-}
-
-// ── RAII ────────────────────────────────────────────────────────────────
-
-/// Auto-close wrapper for a Windows `HANDLE`.
-struct TokenHandle(HANDLE);
-
-impl Drop for TokenHandle {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            // SAFETY: handle returned by `OpenProcessToken` or
-            // `GetTokenInformation(TokenLinkedToken)` — owned by this
-            // wrapper and not aliased elsewhere.
-            #[expect(unsafe_code, reason = "CloseHandle for owned Win32 handle")]
-            // `CloseHandle` returns `Result<()>`; ignore the value — we
-            // cannot meaningfully recover from a failed close in `Drop`.
-            let close_result = unsafe { CloseHandle(self.0) };
-            drop(close_result);
-        }
-    }
+    bytes.iter().fold(OFFSET, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    })
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pipe_name_is_stable_across_calls() {
-        let first = PipeName::for_current_user().expect("SID resolvable in tests");
-        let second = PipeName::for_current_user().expect("SID resolvable in tests");
-        assert_eq!(
-            first, second,
-            "pipe name must be deterministic for a given user"
-        );
-    }
-
-    #[test]
-    fn pipe_name_has_expected_shape() {
-        let name = PipeName::for_current_user().expect("SID resolvable in tests");
-        let raw = name.as_str();
-        assert!(
-            raw.starts_with(r"\\.\pipe\uffs-"),
-            "unexpected prefix: {raw}"
-        );
-        assert_eq!(
-            raw.len(),
-            r"\\.\pipe\uffs-".len() + 16,
-            "expected 16 hex chars of FNV-1a: {raw}"
-        );
-    }
-
-    #[test]
-    fn parse_accepts_valid_path() {
-        let pn = PipeName::parse(r"\\.\pipe\uffs-test").expect("valid path");
-        assert_eq!(pn.as_str(), r"\\.\pipe\uffs-test");
-        assert_eq!(format!("{pn}"), r"\\.\pipe\uffs-test");
-    }
-
-    #[test]
-    fn parse_rejects_missing_prefix() {
-        let raw = "uffs-no-prefix";
-        match PipeName::parse(raw) {
-            Err(PipeNameError::BadPrefix { raw: returned }) => {
-                assert_eq!(returned, raw, "BadPrefix must echo the rejected input");
-            }
-            other => panic!("expected BadPrefix, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_rejects_empty_name_after_prefix() {
-        match PipeName::parse(PipeName::PREFIX) {
-            Err(PipeNameError::Empty) => {}
-            other => panic!("expected Empty, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn parse_rejects_overlong_path() {
-        // Build prefix + 257 ASCII chars → total 266 chars, well over the
-        // 256-char Win32 named-pipe path limit.
-        let mut raw = String::from(PipeName::PREFIX);
-        raw.extend(core::iter::repeat_n('x', PipeName::MAX_TOTAL_LEN));
-        match PipeName::parse(raw) {
-            Err(PipeNameError::TooLong { len }) => {
-                assert!(
-                    len > PipeName::MAX_TOTAL_LEN,
-                    "TooLong must report the actual length: got {len}"
-                );
-            }
-            other => panic!("expected TooLong, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn for_current_user_round_trips_through_parse() {
-        // Anything `for_current_user` produces must, by contract, also be
-        // accepted by `parse` — they're two doors on the same invariant.
-        let name = PipeName::for_current_user().expect("SID resolvable in tests");
-        let reparsed = PipeName::parse(name.as_str()).expect("self-round-trip");
-        assert_eq!(reparsed, name);
-    }
-
-    #[test]
-    fn user_sid_string_parses() {
-        let sid = current_user_sid_string().expect("SID resolvable in tests");
-        assert!(
-            sid.starts_with("S-"),
-            "SDDL-form SIDs start with 'S-': got {sid}"
-        );
-    }
-
-    #[test]
-    fn owner_only_sd_builds_and_drops_cleanly() {
-        let sd = OwnerOnlySd::for_current_user().expect("SD build");
-        let sa = sd.as_security_attributes();
-        assert!(!sa.lpSecurityDescriptor.is_null());
-        drop(sd); // must not panic on LocalFree
-    }
-
-    #[test]
-    fn fnv1a_known_vector() {
-        // FNV-1a-64 of "foobar" per the reference implementation.
-        //
-        // Source: http://www.isthe.com/chongo/src/fnv/test_fnv.c (vector
-        // entry for `"foobar"`, 64-bit).  Cross-checked with a pure-Python
-        // implementation using the same OFFSET / PRIME constants above:
-        //
-        //     OFFSET = 0xCBF29CE484222325
-        //     PRIME  = 0x100000001B3
-        //     fnv1a("foobar") == 0x85944171F73967E8
-        //
-        // The previous hardcoded `0x8584_8993_3606_5430` was stale: this
-        // test is inside a `#![cfg(windows)]` module, `pr-fast.yml`'s
-        // `Tests` job runs on `ubuntu-22.04`, and `Windows compile check`
-        // is compile-only — so the assertion had NEVER executed in CI
-        // before `preview-artifacts.yml`'s `smoke-windows` job (first
-        // ran 2026-04-24, PR #52 run 24873800282).  See tracking issue
-        // #53 and `docs/architecture/dev-flow-implementation-plan.md`
-        // §10.5 bug #5 for the full diagnostic.
-        assert_eq!(fnv1a_64(b"foobar"), 0x8594_4171_F739_67E8);
-    }
-}
+#[path = "tests.rs"]
+mod tests;

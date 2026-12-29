@@ -11,8 +11,8 @@
 //!
 //! | Function | macOS | Linux | Windows |
 //! |----------|-------|-------|---------|
-//! | `create_secure_dir` | 0700 | 0700 | inherits parent ACL + read-only attr |
-//! | `set_file_permissions_owner_only` | 0600 | 0600 | read-only attribute |
+//! | `create_secure_dir` | 0700 | 0700 | full-control ACE for the user, added to the inherited ACL |
+//! | `set_file_permissions_owner_only` | 0600 | 0600 | read-only cleared + the same ACE |
 //! | `atomic_write` | rename | rename | rename (MoveFileExW) |
 //! | `secure_remove` | zero+delete | zero+delete | zero+delete |
 //! | `FileLock` | flock | flock | LockFileEx |
@@ -20,13 +20,24 @@
 use std::io;
 use std::path::Path;
 
+/// Unix halves (macOS + Linux) of the cross-platform primitives below. Gated
+/// so Windows builds skip it.
+#[cfg(unix)]
+#[path = "fs/unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as platform;
+
 /// Windows-only security FFI helpers (attribute + ACL manipulation) backing
 /// the cross-platform primitives below. Gated so non-Windows builds skip it.
 #[cfg(windows)]
 #[path = "fs/win.rs"]
 mod win;
 #[cfg(windows)]
-use win::{win_clear_readonly, win_set_hidden, win_set_owner_only_acl};
+use win as platform;
+
+/// Size of the zero-fill buffer for secure wipe.
+const ZERO_BUF_SIZE: usize = 64 * 1024;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Directory & File Permissions (S1.2)
@@ -45,27 +56,7 @@ use win::{win_clear_readonly, win_set_hidden, win_set_owner_only_acl};
 /// Returns [`std::io::ErrorKind::AlreadyExists`] if the path exists, or any
 /// other error from the underlying open.
 pub fn create_new_secure_file(path: &Path) -> io::Result<std::fs::File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-    }
-    #[cfg(windows)]
-    {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        // Apply owner-only ACL immediately (best-effort, same as elsewhere).
-        if !win_set_owner_only_acl(path) {
-            win_set_hidden(path);
-        }
-        Ok(file)
-    }
+    platform::create_new_secure_file(path)
 }
 
 /// Create a brand-new file at a **user-chosen output path**, failing if the
@@ -120,63 +111,34 @@ pub fn write_secret_file(path: &Path, data: &[u8]) -> io::Result<()> {
 ///   dir exists at default perms. `recursive(true)` makes the call succeed if
 ///   the dir already exists; components that already existed keep their current
 ///   perms (we only guarantee birth perms for what we create).
-/// - **Windows**: creates the directory; applies an owner-only ACL (falling
-///   back to the hidden attribute) since full DACL control requires elevation.
+/// - **Windows**: creates the directory and adds an explicit full-control ACE
+///   for the process user.  The DACL is not protected: what the parent
+///   directory's inheritable ACEs grant to others, they still grant here, so
+///   the directory is private only inside a private parent (the user's
+///   `%LOCALAPPDATA%`).  If the ACE cannot be set, the directory is marked
+///   hidden instead and the call still succeeds.
 ///
 /// # Errors
 ///
 /// Returns an error if directory creation or permission setting fails.
 pub fn create_secure_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    return {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)
-    };
-
-    #[cfg(windows)]
-    return {
-        std::fs::create_dir_all(path)?;
-        // Try icacls first — works without elevation, sets proper DACL
-        if !win_set_owner_only_acl(path) {
-            // Fallback: at least mark hidden (best-effort, infallible).
-            win_set_hidden(path);
-        }
-        Ok(())
-    };
+    platform::create_secure_dir(path)
 }
 
 /// Sets a file's permissions to owner-only (read+write).
 ///
 /// - **Unix** (macOS + Linux): mode `0600` (`-rw-------`)
-/// - **Windows**: sets read-only attribute removed (writable by owner); marks
-///   hidden to discourage casual access
+/// - **Windows**: clears the read-only attribute and adds an explicit
+///   full-control ACE for the process user, next to the inherited ACEs (see
+///   [`create_secure_dir`]); marks the file hidden only if the ACE cannot be
+///   set.  A path that does not exist is `Ok(())` here, where Unix reports
+///   `NotFound`.
 ///
 /// # Errors
 ///
 /// Returns an error if permission setting fails.
 pub fn set_file_permissions_owner_only(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    return {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-    };
-
-    #[cfg(windows)]
-    return {
-        // Ensure writable — remove FILE_ATTRIBUTE_READONLY if set.
-        // We cannot use `std::fs::Permissions::set_readonly(false)` because
-        // its cross-platform semantics are not what we want (and clippy
-        // rightly flags it).  Go through Win32 directly.
-        win_clear_readonly(path)?;
-        // Try proper DACL, fall back to hidden
-        if !win_set_owner_only_acl(path) {
-            win_set_hidden(path);
-        }
-        Ok(())
-    };
+    platform::set_file_permissions_owner_only(path)
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -225,8 +187,16 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     })();
 
     if write_result.is_err() {
-        // Best-effort cleanup of the temp on any failure before rename.
-        let _ignore = std::fs::remove_file(&tmp_path);
+        // Best-effort cleanup of the temp on any failure before rename. The
+        // write error is what the caller acts on; a temp that could not be
+        // removed (typically: it was never created) is only logged.
+        if let Err(cleanup_err) = std::fs::remove_file(&tmp_path) {
+            tracing::debug!(
+                path = %tmp_path.display(),
+                error = %cleanup_err,
+                "atomic_write: temp file not removed after a failed write"
+            );
+        }
     }
     write_result
 }
@@ -248,10 +218,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
 ///
 /// Returns an error if overwriting, syncing, or removal fails.
 pub fn secure_remove(path: &Path) -> io::Result<()> {
-    use std::io::{Seek as _, SeekFrom, Write as _};
-
-    /// Size of the zero-fill buffer for secure wipe.
-    const ZERO_BUF_SIZE: usize = 64 * 1024;
+    use std::io::{Seek as _, SeekFrom};
 
     // On Windows, ensure the file isn't read-only before we try to open it
     // for write. This is a path-based attribute clear that necessarily
@@ -259,7 +226,7 @@ pub fn secure_remove(path: &Path) -> io::Result<()> {
     // attribute, not content. See `win_clear_readonly` docs for why we don't
     // use `std::fs::Permissions::set_readonly(false)` here.
     #[cfg(windows)]
-    win_clear_readonly(path)?;
+    win::win_clear_readonly(path)?;
 
     // Anchor on a single fd: open once, then read the length from the OPEN
     // file (not a separate `std::fs::metadata(path)` stat). This closes the
@@ -276,28 +243,39 @@ pub fn secure_remove(path: &Path) -> io::Result<()> {
     };
     let file_len = file.metadata()?.len();
 
-    let zeros = vec![0_u8; ZERO_BUF_SIZE];
-    let mut remaining = file_len;
-
     file.seek(SeekFrom::Start(0))?;
-    while remaining > 0 {
-        // ZERO_BUF_SIZE is a small constant — usize→u64 is lossless on 64-bit.
-        let chunk = if remaining >= ZERO_BUF_SIZE as u64 {
-            ZERO_BUF_SIZE
-        } else {
-            usize::try_from(remaining).unwrap_or(ZERO_BUF_SIZE)
-        };
-        let buf = zeros
-            .get(..chunk)
-            .ok_or_else(|| io::Error::other("zero buffer slice out of bounds"))?;
-        file.write_all(buf)?;
-        remaining -= chunk as u64; // chunk ≤ ZERO_BUF_SIZE (64 KiB) — fits u64
-    }
+    write_zeros(&mut file, file_len)?;
 
     file.sync_all()?;
     drop(file);
 
     std::fs::remove_file(path)
+}
+
+/// Write exactly `len` zero bytes to `sink`, in chunks of [`ZERO_BUF_SIZE`]
+/// (the last chunk carries the remainder).
+///
+/// The source is a zero stream cut off at `len`, read through a
+/// [`ZERO_BUF_SIZE`] buffer: the number of bytes written is bounded by the
+/// stream itself, so there is no running counter to keep in step with the
+/// writes.
+///
+/// # Errors
+///
+/// Returns the first error `sink` reports.
+fn write_zeros<Sink: io::Write>(sink: &mut Sink, len: u64) -> io::Result<()> {
+    use std::io::{BufRead as _, Read as _};
+
+    let mut zeros = io::BufReader::with_capacity(ZERO_BUF_SIZE, io::repeat(0).take(len));
+    loop {
+        let chunk = zeros.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        sink.write_all(chunk)?;
+        let written = chunk.len();
+        zeros.consume(written);
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -315,41 +293,20 @@ pub fn secure_remove(path: &Path) -> io::Result<()> {
 ///
 /// - **Unix:** `(st_dev, st_ino)` from `MetadataExt`.
 /// - **Windows:** the volume serial + file index from
-///   `BY_HANDLE_FILE_INFORMATION` (via `std::os::windows::fs::MetadataExt`).
+///   `BY_HANDLE_FILE_INFORMATION`, read with `GetFileInformationByHandle` from
+///   a handle on each path.  The index is 64 bits; a file system with 128-bit
+///   file IDs (`ReFS`) does not promise it is unique.
 ///
-/// This **follows symlinks** (uses `metadata`, not `symlink_metadata`): it
-/// answers "do these resolve to the same file", which is the question a
+/// This **follows symlinks** (Unix: `metadata`, not `symlink_metadata`;
+/// Windows: the handle is opened without `FILE_FLAG_OPEN_REPARSE_POINT`):
+/// it answers "do these resolve to the same file", which is the question a
 /// scoping/identity check actually has.
 ///
 /// # Errors
 ///
 /// Returns an error if either path cannot be `stat`'d (e.g. missing).
 pub fn paths_identical(first: &Path, second: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let meta_a = std::fs::metadata(first)?;
-        let meta_b = std::fs::metadata(second)?;
-        Ok(meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino())
-    }
-    #[cfg(windows)]
-    {
-        // Windows file identity is `(dwVolumeSerialNumber, nFileIndex)` from
-        // `BY_HANDLE_FILE_INFORMATION`. The `std::os::windows::fs::MetadataExt`
-        // accessors for these (`volume_serial_number` / `file_index`) are
-        // still unstable (rust-lang/rust#63010, `windows_by_handle`), so a
-        // stable implementation must go through `GetFileInformationByHandle`
-        // directly. That FFI is deferred until a caller actually needs
-        // same-file identity on Windows (the WI-3.1 audit found the
-        // drive-scoping path uses the typed `DriveLetter`, not this helper).
-        // Until then, be explicit rather than silently wrong.
-        let _: (&Path, &Path) = (first, second);
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "paths_identical: Windows file-identity comparison not yet implemented \
-             (needs stable GetFileInformationByHandle FFI; no caller requires it yet)",
-        ))
-    }
+    platform::paths_identical(first, second)
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -370,7 +327,8 @@ pub enum LockKind {
 /// The lock is released when this struct is dropped (closing the fd/handle
 /// releases the flock/`LockFileEx` lock automatically).
 ///
-/// Works on all platforms: `flock` (macOS + Linux), `LockFileEx` (Windows).
+/// Works on all platforms: `flock` (macOS + Linux), `LockFileEx` (Windows),
+/// both through [`std::fs::File::try_lock`].
 pub struct FileLock {
     /// Kept open for the lifetime of the lock.
     _file: std::fs::File,
@@ -382,84 +340,21 @@ impl FileLock {
     /// Creates the lock file if it doesn't exist. Blocks up to `timeout`
     /// with a spin-sleep retry loop.
     ///
+    /// The lock itself is [`std::fs::File::try_lock`] /
+    /// [`std::fs::File::try_lock_shared`]: a non-blocking `flock` on Unix and
+    /// a fail-immediately whole-file `LockFileEx` on Windows, both of which
+    /// report a lock held elsewhere as [`std::fs::TryLockError::WouldBlock`].
+    ///
     /// # Errors
     ///
     /// Returns `io::ErrorKind::TimedOut` if the lock cannot be acquired
-    /// within the timeout.
-    #[cfg(unix)]
+    /// within the timeout, or any other `io::Error` raised by opening the
+    /// lock file or by the lock call itself.
     pub fn acquire(
         lock_path: &Path,
         kind: LockKind,
         timeout: core::time::Duration,
     ) -> io::Result<Self> {
-        use std::os::unix::io::AsRawFd as _;
-
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .read(true)
-            .open(lock_path)?;
-
-        let deadline = std::time::Instant::now() + timeout;
-        let sleep_step = core::time::Duration::from_millis(50);
-
-        let operation = match kind {
-            LockKind::Shared => libc::LOCK_SH | libc::LOCK_NB,
-            LockKind::Exclusive => libc::LOCK_EX | libc::LOCK_NB,
-        };
-
-        loop {
-            // SAFETY: flock is a well-defined POSIX syscall operating on a
-            // valid fd.
-            #[expect(unsafe_code, reason = "flock requires unsafe FFI call")]
-            let result = unsafe { libc::flock(file.as_raw_fd(), operation) };
-
-            if result == 0 {
-                return Ok(Self { _file: file });
-            }
-
-            let lock_err = io::Error::last_os_error();
-            let is_contention = lock_err.kind() == io::ErrorKind::WouldBlock
-                || lock_err.raw_os_error() == Some(libc::EWOULDBLOCK)
-                || lock_err.raw_os_error() == Some(libc::EAGAIN);
-
-            if is_contention {
-                if std::time::Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!(
-                            "could not acquire {kind:?} lock on {} within {}s",
-                            lock_path.display(),
-                            timeout.as_secs()
-                        ),
-                    ));
-                }
-                std::thread::sleep(sleep_step);
-            } else {
-                return Err(lock_err);
-            }
-        }
-    }
-
-    /// Acquire a file lock on Windows using `LockFileEx`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `io::ErrorKind::TimedOut` if the lock cannot be acquired
-    /// within `timeout`, or any other `io::Error` raised by opening the
-    /// lock file or the `LockFileEx` call itself.
-    #[cfg(windows)]
-    pub fn acquire(
-        lock_path: &Path,
-        kind: LockKind,
-        timeout: core::time::Duration,
-    ) -> io::Result<Self> {
-        use std::os::windows::io::AsRawHandle as _;
-
-        /// Windows error code for lock contention.
-        const ERROR_LOCK_VIOLATION: i32 = 33;
-
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -471,64 +366,27 @@ impl FileLock {
         let sleep_step = core::time::Duration::from_millis(50);
 
         loop {
-            use windows::Win32::Foundation::HANDLE;
-            use windows::Win32::Storage::FileSystem::{
-                LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+            let attempt = match kind {
+                LockKind::Shared => file.try_lock_shared(),
+                LockKind::Exclusive => file.try_lock(),
             };
-
-            // SAFETY: `OVERLAPPED` is a POD struct of integers and pointers;
-            // zero-initialisation matches Win32's "not used for overlapped
-            // I/O" convention for `LockFileEx`.
-            #[expect(unsafe_code, reason = "zero-init POD struct for Win32")]
-            let mut overlapped: windows::Win32::System::IO::OVERLAPPED =
-                unsafe { core::mem::zeroed() };
-            let mut flags = LOCKFILE_FAIL_IMMEDIATELY;
-            if kind == LockKind::Exclusive {
-                flags |= LOCKFILE_EXCLUSIVE_LOCK;
+            match attempt {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(std::fs::TryLockError::Error(lock_err)) => return Err(lock_err),
+                Err(std::fs::TryLockError::WouldBlock) => {}
             }
 
-            // `as_raw_handle()` returns `*mut c_void`; wrap into the
-            // windows-rs `HANDLE` newtype with an explicit `.cast()`.
-            let handle = HANDLE(file.as_raw_handle().cast::<core::ffi::c_void>());
-
-            // SAFETY: `handle` is a valid open-for-write file handle
-            // (guaranteed by `file`'s lifetime); `overlapped` lives for
-            // the whole call.
-            #[expect(unsafe_code, reason = "LockFileEx requires unsafe FFI call")]
-            let lock_result = unsafe {
-                LockFileEx(
-                    handle,
-                    flags,
-                    Some(0),
-                    u32::MAX,
-                    u32::MAX,
-                    core::ptr::from_mut(&mut overlapped),
-                )
-            };
-
-            if lock_result.is_ok() {
-                return Ok(Self { _file: file });
+            if std::time::Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "could not acquire {kind:?} lock on {} within {}s",
+                        lock_path.display(),
+                        timeout.as_secs()
+                    ),
+                ));
             }
-
-            let lock_err = io::Error::last_os_error();
-            let is_contention = lock_err.kind() == io::ErrorKind::WouldBlock
-                || lock_err.raw_os_error() == Some(ERROR_LOCK_VIOLATION);
-
-            if is_contention {
-                if std::time::Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!(
-                            "could not acquire {kind:?} lock on {} within {}s",
-                            lock_path.display(),
-                            timeout.as_secs()
-                        ),
-                    ));
-                }
-                std::thread::sleep(sleep_step);
-            } else {
-                return Err(lock_err);
-            }
+            std::thread::sleep(sleep_step);
         }
     }
 }
@@ -555,6 +413,9 @@ where
     func()
 }
 
+#[cfg(test)]
+#[path = "fs/lock_tests.rs"]
+mod lock_tests;
 #[cfg(test)]
 #[path = "fs/tests.rs"]
 mod tests;

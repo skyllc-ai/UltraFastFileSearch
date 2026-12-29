@@ -693,7 +693,7 @@ mod tests {
     fn one_byte_truncation_is_reported_as_truncated() {
         let key = [0x77_u8; 32];
         let mut encrypted = encrypt_cache(b"boundary", &key).expect("encrypt");
-        let _last = encrypted.pop();
+        assert!(encrypted.pop().is_some(), "ciphertext is not empty");
         let err = decrypt_cache(&encrypted, &key).expect_err("truncated input must fail");
         assert!(
             err.to_string().contains("truncated"),

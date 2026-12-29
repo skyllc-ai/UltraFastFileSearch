@@ -125,8 +125,18 @@ while IFS=: read -r file lineno content; do
 done < <(grep -REn 'set_permissions\(' crates/uffs-security/src 2>/dev/null || true)
 
 # ── Category 2 (key): raw write of key material in keystore. ──
-run_rule "key: std::fs::write in keystore.rs (use write_secret_file)" \
-  'std::fs::write\(' crates/uffs-security/src/keystore.rs
+# The keystore is `keystore.rs` plus one file per platform under
+# `keystore/`; its test files (`*tests.rs`) are exempt like all test code.
+mapfile -t KEYSTORE_FILES < <(
+  find crates/uffs-security/src/keystore.rs crates/uffs-security/src/keystore \
+    -type f -name '*.rs' -not -name '*tests.rs' | sort
+)
+if [[ ${#KEYSTORE_FILES[@]} -lt 2 ]]; then
+  printf 'ERROR: keystore sources not found under crates/uffs-security/src\n' >&2
+  exit 1
+fi
+run_rule "key: std::fs::write in the keystore (use write_secret_file)" \
+  'std::fs::write\(' "${KEYSTORE_FILES[@]}"
 
 # ── Category 6 (errors): discarded control-channel writes. ──
 run_rule "errors: discarded stream/pipe write/flush (propagate/log or AUDIT-OK)" \

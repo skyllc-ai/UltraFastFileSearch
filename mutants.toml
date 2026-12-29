@@ -9,9 +9,11 @@
 #   * Tier 2 weekly `.github/workflows/tier-2.yml::mutants` (CI)
 #   * Maintainer ad-hoc `cargo mutants` invocations (local)
 #
-# Both call paths inherit the same exclusion / args / timeout policy
-# so the local-vs-CI delta is exactly the runner-environment shape
-# (parallelism, output retention) — not the test selection.
+# Both call paths inherit the same args / timeout policy so the
+# local-vs-CI delta is exactly the runner-environment shape
+# (parallelism, output retention) — not the test selection.  The one
+# thing that differs per platform is which platform files a run
+# leaves out; see "What is mutated, and where" below.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Pass --locked through to every cargo invocation cargo-mutants
@@ -22,45 +24,51 @@
 additional_cargo_args = ["--locked"]
 
 # 2.0x baseline runtime as the per-mutant timeout (default is 5.0x
-# + a 20 s floor).  Tighter so an infinite-loop mutation (the
-# canonical pathological case — e.g. `while i < n` mutated to
-# `while i <= n` in code that breaks on equality) fails fast
-# instead of consuming the whole job budget.  uffs-security
-# baseline tests run in ~3-5 s on a warm runner, so 2.0x ≈ 6-10 s
-# + the 20 s minimum floor → roughly 20-30 s per mutant ceiling.
+# + a 20 s floor).  A mutant that makes a test hang must fail fast
+# instead of consuming the whole job budget.  uffs-security baseline
+# tests run in ~3-5 s on a warm runner, so 2.0x ≈ 6-10 s + the 20 s
+# minimum floor → roughly 20-30 s per mutant ceiling.
+#
+# A timeout is NOT a catch: the job is green only with 0 missed AND
+# 0 timeouts.  Loops in this crate are bounded by construction
+# (iterators, `Read::take`), so no arithmetic mutant can make one
+# spin; a timeout therefore means a test or the code needs fixing.
 timeout_multiplier = 2.0
 
-# Skip mutations that are statistically un-useful for safety-
-# critical-path analysis.  Each entry is justified individually
-# below; do NOT broaden without a comment-driven explanation of
-# why the mutation class is genuinely uninteresting.
+# ─────────────────────────────────────────────────────────────────────────────
+# What is mutated, and where
 #
-# Documentation entries: mutating doc strings is never useful.
-# Test bodies: a test body mutation rarely teaches anything about
-# the system-under-test; if the test relies on a specific value,
-# the assertion will catch the mutation, but the diagnostic value
-# is low and the runtime cost dominates.
-exclude_globs = [
-  # Test modules embedded in lib source (most uffs-security
-  # `#[cfg(test)]` mod test {} blocks).  cargo-mutants already
-  # skips `#[cfg(test)]` items by default for mutation generation,
-  # but listing the test-file glob too gives belt-and-suspenders
-  # defence against accidentally regressing the skip behaviour in
-  # a future cargo-mutants release.
-  "**/tests/**",
-  "**/*_test.rs",
-  "**/test_*.rs",
-]
-
-# Skip mutating function bodies whose visibility is `pub` but
-# annotated `#[cfg(not(test))]` shims around an FFI / OS-call
-# boundary.  These are not "logic" — they're integration glue and
-# their tests live elsewhere (smoke tests, integration suites).
-# Leaving these unmutated keeps the signal focused on actual
-# decision logic.
-exclude_re = [
-  # Constructors that just `Self { ... }` — mutating the field
-  # ordering / values produces noise that the type checker would
-  # catch anyway.
-  "fn new[A-Z_].*\\{ Self \\{",
-]
+# There is no exclusion list here: no function names, no regexes, no
+# globs.  Every mutant of the crate is tested, on a platform that
+# compiles it.
+#
+# cargo-mutants does not evaluate `cfg`, so a mutant in code the
+# running platform does not compile can only be reported "missed".
+# Platform-specific code therefore lives in files NAMED for their
+# platform, and each platform's run leaves out the other platforms'
+# files by name, on the command line:
+#
+#   file name   compiled on          holds
+#   win.rs      Windows              DACLs, DPAPI, named pipe, Authenticode
+#   unix.rs     macOS + Linux        mode bits, file key, kill(2) probe
+#   macos.rs    macOS                Keychain, ~/Library paths
+#   linux.rs    Linux (other Unix)   XDG paths, file key entry point
+#
+#   Windows:  cargo mutants --package uffs-security \
+#               --exclude unix.rs --exclude macos.rs --exclude linux.rs
+#   macOS:    cargo mutants --package uffs-security \
+#               --exclude win.rs --exclude linux.rs
+#   Linux:    cargo mutants --package uffs-security \
+#               --exclude win.rs --exclude macos.rs
+#
+# (`--exclude` with a bare file name matches that file name in any
+# directory.)  New platform code goes into a file with one of these
+# four names next to its module (`<module>/win.rs`, …) and is covered
+# by the same three command lines without touching them.  Code every
+# platform compiles stays in the module's own file and is mutated on
+# all three.
+#
+# Test code needs no entry: cargo-mutants does not mutate `#[test]`
+# functions or modules declared under `#[cfg(test)]`, which is how
+# every test file of this crate is attached.
+# ─────────────────────────────────────────────────────────────────────────────
