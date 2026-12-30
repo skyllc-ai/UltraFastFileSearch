@@ -31,7 +31,7 @@ Show
 #   - Real filesystem data
 #   - Demo edition TUI
 #
-# The demo edition limits result counts and disables exports.
+# The demo edition limits result counts.
 
 Set TypingSpeed 1ms
 Type "Clear-Host"

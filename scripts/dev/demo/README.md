@@ -67,9 +67,9 @@ These clips demo a **benchmark-honest** project. Do not undermine that.
   `docs/benchmarks/`. If it drifts, update the benchmark hub too — don't cherry-pick.
 - **No doctored prompt.** Use a clean but real shell; don't hand-edit recorded text.
 
-The bundled `uffs-tui` is the **free demo** edition (capped result counts, exports
-disabled — `DEMO-LICENSE.txt`). That's fine and honest for a clip; don't imply
-uncapped/export features.
+The bundled `uffs-tui` is the **free demo** edition (capped result counts —
+`DEMO-LICENSE.txt`). That's fine and honest for a clip; don't imply uncapped
+results.
 
 ---
 

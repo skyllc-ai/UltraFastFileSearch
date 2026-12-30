@@ -16,11 +16,8 @@ WHAT THIS NOTICE COVERS
 -----------------------
 The `uffs-tui` demo binary is a SEPARATE, proprietary product. It is NOT
 part of UFFS Core and is NOT licensed under the MPL-2.0. It is distributed
-free of charge as a closed-source demonstration build with the following
-limitations:
-
-  * result counts are capped, and
-  * exports are disabled.
+free of charge as a closed-source demonstration build with one
+limitation: result counts are capped.
 
 The demo drives the same open-source UFFS daemon over the public IPC
 protocol; it adds no hidden functionality to the engine.
@@ -39,6 +36,6 @@ this `DEMO-LICENSE.txt`); the remaining files are entirely MPL-2.0. The
 
 FULL / COMMERCIAL VERSIONS
 --------------------------
-Full-featured UFFS TUI and GUI products (no result caps, exports enabled)
-are commercial. See the project README ("Maintainership & Commercial") for
-details: https://github.com/skyllc-ai/UltraFastFileSearch
+Full-featured UFFS TUI and GUI products (no result caps) are commercial.
+See the project README ("Maintainership & Commercial") for details:
+https://github.com/skyllc-ai/UltraFastFileSearch

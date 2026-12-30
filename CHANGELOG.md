@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: the manual build stops on anything md2html would only warn about (`md2html --check`: a diagram it cannot draw, an image it cannot read) and on an EPUB that is not one: the container is checked always, and `epubcheck` judges the book where it is installed
 - docs: the changelog of 0.6.48 names two changes that break code using `uffs-core` as a library, which it had left out: `search_index` returns a `Result`, and `SearchFilters` has two new public fields
 - hooks: the `manual-joins` gate also fails on a Mermaid block of a kind md2html does not draw (anything but a flowchart or a sequence diagram), which would be printed as its source. It still renders nothing and needs neither md2html nor a browser
+- packaging: the notice shipped beside the bundled `uffs-tui` demo (`DEMO-LICENSE.txt`), the README, the release notes and the demo kit no longer say the demo has "exports disabled", or that the full products have "exports enabled". The TUI has no export in either build, so there was nothing to disable. The limit that exists stays named: result counts are capped.
 
 ## [0.6.49] - 2026-12-29
 

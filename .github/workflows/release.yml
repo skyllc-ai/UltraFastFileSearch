@@ -1244,7 +1244,7 @@ jobs:
           > 🖥️ **Every tier bundles the free `uffs-tui` demo** — the
           > zero-setup front door.  After unzipping, just run `uffs-tui`
           > to browse your own drives in a UI (the daemon auto-starts).
-          > The demo has capped result counts and disabled exports; see
+          > The demo has capped result counts; see
           > `DEMO-LICENSE.txt` in the zip.  Full TUI/GUI are commercial.
 
           Individual binaries are also attached for automation that
