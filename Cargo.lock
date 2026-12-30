@@ -4797,6 +4797,8 @@ dependencies = [
  "anyhow",
  "dirs-next",
  "serde_json",
+ "uffs-version",
+ "winresource",
 ]
 
 [[package]]

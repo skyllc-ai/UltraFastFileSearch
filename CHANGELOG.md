@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - mft: **breaking for code that uses `uffs-mft` as a library.** The deprecated fragment parser and everything only it used are removed: `io::parse_record_to_fragment` (also exported as `io::parser::parse_record_to_fragment`), `index::MftIndexFragment`, `MftIndex::merge_fragments`, `IndexNameRef::remap_extension_id` and `FileRecord::has_base_data`. Nothing in the workspace called them; every read mode parses with `process_record` or `parse_record_full` and merges with `MftRecordMerger`. The removal follows the criteria recorded in #572: the planned consumer, `uffs-forensics`, never became part of the workspace. The code stays in the history at tag `v0.6.48`
 
+### Fixed
+
+- watchdog: `uffs-watchdog --version` prints the version, as every other UFFS program does, and any other argument is refused with a message that says what the program is for. It ignored its arguments: `uffs-watchdog --version` or `--help` started a second supervisor, which ran beside the first until someone ended it. `uffs-watchdog.exe` carries the icon, the version information and the manifest of the other programs
+
 ## [0.6.48] - 2026-12-29
 
 ### Changed
