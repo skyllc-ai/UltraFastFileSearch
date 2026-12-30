@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- dev: `just manual` builds the three forms into `dist/manual/` (`just manual v0.6.49` for a tag); `just manual-html` builds the page alone and needs no browser; `just manual-pdf` is kept. `scripts/docs/build_manual.py` takes `--html`, `--pdf` and `--epub`
+
+### Changed
+
+- docs: the line above the manual's title names the edition and its day (`UFFS v0.6.49 · 30 December 2026`) instead of the name of the Markdown file it was built from. The day is the release commit's (`SOURCE_DATE_EPOCH`), so the same commit gives the same page and the same EPUB whenever it is built. The page also carries a description and the publisher, and its mark links to the repository
+- docs: the manual build stops on anything md2html would only warn about (`md2html --check`: a diagram it cannot draw, an image it cannot read) and on an EPUB that is not one: the container is checked always, and `epubcheck` judges the book where it is installed
+- hooks: the `manual-joins` gate also fails on a Mermaid block of a kind md2html does not draw (anything but a flowchart or a sequence diagram), which would be printed as its source. It still renders nothing and needs neither md2html nor a browser
+
 ## [0.6.49] - 2026-12-29
 
 ### Added

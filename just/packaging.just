@@ -26,20 +26,35 @@ install-linux:
     sudo ./packaging/linux/install.sh target/release/uffs
     @printf "\033[0;32m✅ Install complete\033[0m\n"
 
-# The user manual as one PDF: the chapters of docs/user-manual, joined in the
-# order its README lists them.
+# The user manual as one file, in three forms: the chapters of
+# docs/user-manual, joined in the order its README lists them and rendered
+# by md2html to one HTML page (styles, search, images and diagrams inside
+# it), and from that page a PDF and an EPUB.
 #
-#   just manual-pdf            # links point at main
-#   just manual-pdf v0.6.48    # links point at the tag
+#   just manual            # links point at main
+#   just manual v0.6.49    # links point at the tag
 #
-# Needs md2html (`brew install githubrobbi/md2html/md2html`) and Chrome, which
-# md2html prints through. Links to other files of the repository point at
-# REF on GitHub: pass the release tag for a release's manual.
+# Needs md2html (`brew install githubrobbi/md2html/md2html`) and, for the
+# PDF, Chrome, which md2html prints through. `epubcheck` judges the EPUB
+# when it is installed (`brew install epubcheck`). Links to other files of
+# the repository point at REF on GitHub: pass the release tag for a
+# release's manual. SOURCE_DATE_EPOCH, when set, is the day the manual
+# shows.
 #
-# Output: dist/manual/UFFS-User-Manual.pdf, or UFFS-User-Manual-<REF>.pdf when
-# REF is given (dist/ is gitignored).
+# Output: dist/manual/UFFS-User-Manual.html, .pdf and .epub, or
+# UFFS-User-Manual-<REF>.html, .pdf and .epub when REF is given (dist/ is
+# gitignored). The three keep one name: the page's download menu offers
+# the PDF and the EPUB by it.
 #
-# Build the user manual as one PDF (needs md2html and Chrome).
+# Build the user manual as one HTML page, a PDF and an EPUB (needs md2html and Chrome).
+manual REF="main":
+    @python3 -B scripts/docs/build_manual.py --self-test --out dist/manual --html --pdf --epub --ref {{ REF }}
+
+# Build the user manual as one HTML page only (needs md2html, no browser).
+manual-html REF="main":
+    @python3 -B scripts/docs/build_manual.py --self-test --out dist/manual --html --ref {{ REF }}
+
+# Build the user manual as one HTML page and a PDF (needs md2html and Chrome).
 manual-pdf REF="main":
     @python3 -B scripts/docs/build_manual.py --self-test --out dist/manual --pdf --ref {{ REF }}
 

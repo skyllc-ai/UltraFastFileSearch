@@ -907,13 +907,15 @@ expected_runtime_secs = 1
 bucket = "bg"
 order = 66
 notes = """
-The user manual (`docs/user-manual/`) is also published as one PDF
-(`just manual-pdf`), joined from its chapters in the order the manual's
-README lists them.  This gate joins it into a temporary folder and fails
-when a chapter is missing from that list, is listed but not there, or a
-link of the manual has no target in the joined document: the things that
-would otherwise stop the PDF at release time.  It renders nothing (no
-md2html, no browser).  `--self-test` runs the script's own cases
+The user manual (`docs/user-manual/`) is also published as one HTML
+page, one PDF and one EPUB (`just manual`), joined from its chapters in
+the order the manual's README lists them.  This gate joins it into a
+temporary folder and fails when a chapter is missing from that list, is
+listed but not there, a link of the manual has no target in the joined
+document, or a Mermaid block is of a kind md2html does not draw (it
+would be printed as code): the things that would otherwise stop the
+manual at release time.  It renders nothing (no md2html, no
+browser).  `--self-test` runs the script's own cases
 (`scripts/docs/build_manual_test.py`) first.  Local hooks only.
 """
 

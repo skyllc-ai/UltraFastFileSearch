@@ -9,11 +9,30 @@ No case needs md2html: what the renderer does is checked by the build itself.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
-from build_manual import GITHUB, MANUAL, STEM, ManualError, join, page_heading_ids
+from build_manual import (
+    BOOKS,
+    EPUB_MIMETYPE,
+    GITHUB,
+    MANUAL,
+    STEM,
+    ManualError,
+    check_epub,
+    check_pdf,
+    edition_line,
+    join,
+    md2html_command,
+    page_heading_ids,
+    stem,
+)
 
 README = """\
 ![Logo](../../assets/logo.png)
@@ -124,7 +143,16 @@ class JoinCases(unittest.TestCase):
         text, _, out_dir = joined(MANUAL_FILES)
         self.assertIn("![Logo](images/logo.png)", text)
         self.assertEqual((out_dir / "images" / "logo.png").read_bytes(), b"\x89PNG")
-        self.assertTrue((out_dir / f"{STEM}.md").is_file())
+        self.assertTrue((out_dir / f"{STEM}-v1.2.3.md").is_file())
+
+    def test_flowcharts_and_sequence_diagrams_pass_and_stay_as_written(self) -> None:
+        drawn = (
+            "```mermaid\n---\ntitle: A to B\n---\nflowchart LR\n  a --> b\n```\n\n"
+            "~~~mermaid\nsequenceDiagram\n  A->>B: hello\n~~~\n\n"
+            "```bash\npie in the sky\n```\n"
+        )
+        text, _, _ = joined({**MANUAL_FILES, "second.md": SECOND + "\n" + drawn})
+        self.assertIn(drawn, text)
 
     def test_a_renamed_heading_takes_its_links_along(self) -> None:
         text, headings, _ = joined(MANUAL_FILES, renamed={"second": "second-1"})
@@ -152,6 +180,13 @@ class RefusalCases(unittest.TestCase):
         readme = README.replace("2. [Second](second.md)", "2. [Second](first.md)")
         files = {"README.md": readme, "first.md": "# First\n\n## Examples\n"}
         self.assertIn("lists a chapter twice: first.md", self.refusal(files))
+
+    def test_a_diagram_md2html_does_not_draw(self) -> None:
+        pie = '# First\n\n## Examples\n\n```mermaid\n---\ntitle: Pets\n---\npie\n  "Dogs" : 3\n```\n'
+        message = self.refusal({**MANUAL_FILES, "first.md": pie})
+        self.assertIn("first.md:5: a Mermaid block of `pie`", message)
+        empty = "# First\n\n## Examples\n\n```mermaid\n```\n"
+        self.assertIn("first.md:5: a Mermaid block of no kind", self.refusal({**MANUAL_FILES, "first.md": empty}))
 
     def test_a_link_to_a_heading_that_does_not_exist(self) -> None:
         files = {**MANUAL_FILES, "first.md": FIRST.replace("second.md#examples", "second.md#nowhere")}
@@ -194,6 +229,94 @@ class PageCases(unittest.TestCase):
     def test_a_page_with_fewer_headings_is_refused(self) -> None:
         with self.assertRaises(ManualError):
             self.ids('<h1>T</h1><h2 id="first">First</h2>', ["t", "first", "second"])
+
+
+class EditionCases(unittest.TestCase):
+    """One name and one line above the title for every form of an edition."""
+
+    def test_a_tag_is_part_of_every_file_name_and_main_of_none(self) -> None:
+        self.assertEqual(stem("v1.2.3"), f"{STEM}-v1.2.3")
+        self.assertEqual(stem("main"), STEM)
+
+    def test_the_edition_line_takes_its_day_from_source_date_epoch(self) -> None:
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1798600000"}):
+            self.assertEqual(edition_line("v1.2.3"), "UFFS v1.2.3 \N{MIDDLE DOT} 30 December 2026")
+            self.assertEqual(edition_line("main"), "UFFS main (unreleased) \N{MIDDLE DOT} 30 December 2026")
+
+    def test_an_unusable_source_date_epoch_gives_today(self) -> None:
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "soon"}):
+            self.assertRegex(edition_line("v1.2.3"), r"^UFFS v1\.2\.3 \N{MIDDLE DOT} \d{1,2} [A-Z][a-z]+ \d{4}$")
+
+    def test_only_the_final_render_embeds_and_makes_the_books(self) -> None:
+        document, page = Path("out") / "m.md", Path("out") / "m.html"
+        with mock.patch("build_manual.shutil.which", return_value="/bin/md2html"):
+            quick = md2html_command(document, page, "v1.2.3", None)
+            final = md2html_command(document, page, "v1.2.3", list(BOOKS))
+            page_only = md2html_command(document, page, "v1.2.3", [])
+        self.assertNotIn("--embed", quick)
+        self.assertEqual(final[-3:], ["--embed", "--pdf", "--epub"])
+        self.assertEqual(page_only[-1], "--embed")
+        self.assertIn("kicker=User Manual", final)
+
+
+class BookCases(unittest.TestCase):
+    """What a PDF and an EPUB must be before they are called written."""
+
+    def epub(self, folder: Path, members: list[tuple[str, bytes, int]]) -> Path:
+        book = folder / "m.epub"
+        with zipfile.ZipFile(book, "w") as container:
+            for name, data, how in members:
+                container.writestr(zipfile.ZipInfo(name), data, compress_type=how)
+        return book
+
+    def test_a_container_with_its_mimetype_first_and_stored_passes(self) -> None:
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("build_manual.shutil.which", return_value=None):
+            book = self.epub(
+                Path(tmp),
+                [
+                    ("mimetype", EPUB_MIMETYPE, zipfile.ZIP_STORED),
+                    ("META-INF/container.xml", b"<container/>", zipfile.ZIP_DEFLATED),
+                ],
+            )
+            with contextlib.redirect_stdout(said):
+                check_epub(book)
+        # Without epubcheck the build says that only the container was checked.
+        self.assertIn("m.epub: an EPUB container; epubcheck is not installed", said.getvalue())
+
+    def test_what_is_not_an_epub_container_is_refused(self) -> None:
+        stored, deflated = zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED
+        container = ("META-INF/container.xml", b"<container/>", deflated)
+        cases = {
+            "the first member": [container, ("mimetype", EPUB_MIMETYPE, stored)],
+            "stored": [("mimetype", EPUB_MIMETYPE, deflated), container],
+            "does not hold": [("mimetype", b"application/zip", stored), container],
+            "no META-INF/container.xml": [("mimetype", EPUB_MIMETYPE, stored)],
+        }
+        for said, members in cases.items():
+            with self.subTest(said), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ManualError) as raised:
+                    check_epub(self.epub(Path(tmp), members))
+                self.assertIn(said, str(raised.exception))
+
+    def test_a_missing_book_and_a_file_that_is_no_zip_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for book in (Path(tmp) / "none.epub", Path(tmp) / "text.epub"):
+                if book.name == "text.epub":
+                    book.write_text("not a zip", encoding="utf-8")
+                with self.assertRaises(ManualError):
+                    check_epub(book)
+
+    def test_a_pdf_starts_as_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "m.pdf"
+            with self.assertRaises(ManualError):
+                check_pdf(pdf)
+            pdf.write_bytes(b"<html>")
+            with self.assertRaises(ManualError):
+                check_pdf(pdf)
+            pdf.write_bytes(b"%PDF-1.7 ...")
+            check_pdf(pdf)
 
 
 if __name__ == "__main__":
