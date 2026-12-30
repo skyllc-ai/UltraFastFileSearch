@@ -30,7 +30,7 @@
 //! production-vs-test usage pattern.
 
 use alloc::sync::Arc;
-use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{AtomicBool, AtomicU64};
 use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
 use std::time::Instant;
@@ -80,6 +80,9 @@ pub(crate) struct LifecycleHooks {
     /// so registry-eviction behaviour can be verified without
     /// touching the host's real cache directory.
     pub(crate) cache_cleaner: Arc<dyn crate::cache::cache_cleaner::CacheCleaner>,
+    /// Source of a fresh index for a drive on `refresh`. Production
+    /// reads the drive's own source again; tests answer from memory.
+    pub(crate) drive_reloader: Arc<dyn crate::cache::drive_reloader::DriveReloader>,
 }
 
 impl LifecycleHooks {
@@ -97,6 +100,7 @@ impl LifecycleHooks {
             pressure: Arc::new(crate::cache::pressure::PlatformPressureSignal::new()),
             background_io: Arc::new(crate::cache::background_io::PlatformBackgroundIoPriority),
             cache_cleaner: Arc::new(crate::cache::cache_cleaner::PlatformCacheCleaner),
+            drive_reloader: Arc::new(crate::cache::drive_reloader::SourceDriveReloader),
         }
     }
 }
@@ -149,6 +153,7 @@ impl IndexManager {
             pressure,
             background_io,
             cache_cleaner,
+            drive_reloader,
         } = hooks;
         let cpus = std::thread::available_parallelism().map_or(4, core::num::NonZeroUsize::get);
         Self {
@@ -169,6 +174,10 @@ impl IndexManager {
             startup_duration_us: AtomicU64::new(0),
             drive_timings: RwLock::new(std::collections::HashMap::new()),
             device_paths: RwLock::new(std::collections::HashMap::new()),
+            drive_reloader,
+            reload_no_cache: AtomicBool::new(false),
+            refresh_running: Arc::new(AtomicBool::new(false)),
+            last_refresh: StdMutex::new(None),
             body_loader,
             working_set_trim,
             prefetch,

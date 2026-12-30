@@ -202,7 +202,7 @@ correctness (not safety) concern:
 
 - **Drive scoping:** drive is derived as a `DriveLetter` from a path prefix and
   compared as a value (e.g. `crates/uffs-daemon/src/index/drives.rs:66`,
-  `refresh.rs:207` test `to_string_lossy().len() <= 2`). A path reached via a
+  `cache/drive_reloader.rs` `is_live_drive_marker`: `to_string_lossy().len() <= 2`). A path reached via a
   symlink or a `subst`/junction to another volume is classified by its *spelled*
   drive letter, not the volume it physically lives on, so it may be filtered into
   the wrong drive's result set.

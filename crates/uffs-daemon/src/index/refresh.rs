@@ -3,155 +3,296 @@
 
 //! Drive-refresh path for [`IndexManager`].
 //!
-//! On a `refresh` RPC the daemon walks the requested drive list
-//! sequentially, reloads each drive's MFT (live on Windows or the
-//! original `.mft` snapshot on Mac/Linux) on a blocking thread,
-//! and atomically swaps the new compact index into the registry
-//! via [`IndexManager::replace_drive`].
+//! On a `refresh` RPC the daemon reads the source of each requested drive
+//! again (the live MFT on Windows, the capture file elsewhere) and swaps
+//! the new index in. It serves no cache while doing so: the index a cache
+//! would give is the one the daemon already holds, journal changes
+//! included, so a refresh that answered from it would cost a rebuild and
+//! change nothing.
 //!
-//! Sequential — not parallel — because the typical refresh tick
-//! is operator-driven (`uffs refresh`) and the per-drive cost is
-//! bounded by a single MFT read + compact build (~1 s per
-//! drive).  A single-flight serial loop keeps the
-//! `RefreshStarted`/`RefreshComplete` event pair semantically
-//! tight (one tick = one operator action) and avoids the
-//! background-IO cascade the [`crate::spawn_journal_loops_for_warm_shards`]
-//! controller already covers for incremental updates.
+//! Only drives held in memory (`Warm` / `Hot`) are read again. A parked or
+//! cold drive has no body to replace, and warming it for a refresh would
+//! undo the memory tiering that parked it; it is brought up to date from
+//! the journal when a search next needs it. The swap keeps the drive's
+//! counters and refuses a drive that was parked or forgotten while its
+//! source was being read, exactly as the journal path's swap does.
 //!
-//! The `live_refresh_supported` + `is_live_drive_marker` pair
-//! gates the platform-specific branch in
-//! [`IndexManager::resolve_refresh_mft_source`]: a 2-char path like
-//! `"C:"` is the opaque marker for a live MFT volume that
-//! `load_live_drives`
-//! installs on Windows, while every other path length is an
-//! on-disk `.mft` snapshot reloadable from disk on any platform.
+//! The drives are read one after another. A refresh is something a person
+//! asks for, each read is bounded by one MFT pass and one index build, and
+//! a serial loop keeps the `RefreshStarted` / `RefreshComplete` pair tight
+//! around a single action.
+//!
+//! The RPC answers as soon as the work is queued, so the outcome is kept
+//! as a [`RefreshReport`] and served with the daemon's status.
+//!
+//! One refresh runs at a time, and none while the index is still loading:
+//! see [`IndexManager::begin_refresh`].
 
-use uffs_client::protocol::response::DaemonStatus;
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use uffs_client::protocol::response::{DaemonStatus, RefreshFailure, RefreshReport};
+use uffs_core::compact::{DriveCompactIndex, IndexSource, LoadTiming};
+use uffs_mft::platform::DriveLetter;
 
 use super::{IndexManager, release_allocator_pages};
+use crate::cache::drive_reloader::ReloadRequest;
 use crate::events::DaemonEvent;
 
+/// The right to run the one refresh that may be in flight.
+///
+/// Held for the length of [`IndexManager::refresh`]; dropping it, on any
+/// path out, lets the next refresh start.
+#[derive(Debug)]
+pub(crate) struct RefreshPermit {
+    /// The manager's "a refresh is running" flag.
+    running: Arc<AtomicBool>,
+}
+
+impl Drop for RefreshPermit {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Release);
+    }
+}
+
+/// Why a refresh was not started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshRefusal {
+    /// Another refresh has not finished.
+    AlreadyRunning,
+    /// The daemon has not finished its first load.
+    StillLoading,
+}
+
+impl core::fmt::Display for RefreshRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::AlreadyRunning => "a refresh is already running",
+            Self::StillLoading => "the index is still loading; there is nothing to refresh yet",
+        })
+    }
+}
+
+/// What a refresh will do with each drive it was asked about.
+struct RefreshPlan {
+    /// Drives held in memory, with the source each was built from.
+    reload: Vec<(DriveLetter, IndexSource)>,
+    /// Drives the daemon holds parked or cold.
+    skipped: Vec<DriveLetter>,
+    /// Letters the daemon holds no drive for.
+    unknown: Vec<DriveLetter>,
+}
+
+/// How one drive's reload ended.
+enum ReloadOutcome {
+    /// Read again and swapped in.
+    Reloaded,
+    /// Read again, but the drive left memory meanwhile: nothing swapped.
+    LeftMemory,
+    /// Not reloaded; the drive keeps the index it had.
+    Failed(String),
+}
+
 impl IndexManager {
-    /// Refresh specific drives (or all if empty).
-    pub(crate) async fn refresh(&self, drives: &[uffs_mft::platform::DriveLetter]) {
-        let drives_to_refresh: Vec<uffs_mft::platform::DriveLetter> = if drives.is_empty() {
-            let snap = self.snapshot().await;
-            snap.drives.iter().map(|dr| dr.letter).collect()
-        } else {
-            drives.to_vec()
-        };
+    /// Tell refreshes whether the daemon runs `--no-cache`, in which case
+    /// they read each source again but leave the on-disk caches alone.
+    /// Called once at startup, before the first client can connect.
+    pub(crate) fn set_reload_no_cache(&self, no_cache: bool) {
+        self.reload_no_cache.store(no_cache, Ordering::Relaxed);
+    }
+
+    /// Claim the one refresh that may run at a time.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshRefusal::StillLoading`] while the first load runs: a
+    /// refresh then would reload the drives that happen to be in already
+    /// and declare the daemon ready with the rest still to come.
+    /// [`RefreshRefusal::AlreadyRunning`] while another refresh holds the
+    /// permit: two at once would each set the status back to ready when
+    /// it finished, the first one while the second still ran.
+    pub(crate) async fn begin_refresh(&self) -> Result<RefreshPermit, RefreshRefusal> {
+        if matches!(*self.status.read().await, DaemonStatus::Loading { .. }) {
+            return Err(RefreshRefusal::StillLoading);
+        }
+        self.refresh_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_already_running| RefreshRefusal::AlreadyRunning)?;
+        Ok(RefreshPermit {
+            running: Arc::clone(&self.refresh_running),
+        })
+    }
+
+    /// Read the given drives again (every drive, if `drives` is empty) and
+    /// swap in what their sources hold now.
+    ///
+    /// Returns the report it also keeps for [`IndexManager::status`].
+    pub(crate) async fn refresh(
+        &self,
+        drives: &[DriveLetter],
+        permit: RefreshPermit,
+    ) -> RefreshReport {
+        let plan = self.plan_refresh(drives).await;
+        let reloading: Vec<DriveLetter> = plan
+            .reload
+            .iter()
+            .map(|(letter, _source)| *letter)
+            .collect();
 
         self.events.emit(DaemonEvent::RefreshStarted {
-            drives: drives_to_refresh.clone(),
+            drives: reloading.clone(),
         });
+        *self.status.write().await = DaemonStatus::Refreshing { drives: reloading };
 
-        let mut refresh_status = self.status.write().await;
-        *refresh_status = DaemonStatus::Refreshing {
-            drives: drives_to_refresh.clone(),
+        let mut report = RefreshReport {
+            skipped: plan.skipped,
+            failed: plan
+                .unknown
+                .into_iter()
+                .map(|drive| RefreshFailure {
+                    drive,
+                    reason: "the daemon holds no drive with this letter".to_owned(),
+                })
+                .collect(),
+            ..RefreshReport::default()
         };
-        drop(refresh_status);
 
-        // Refresh each drive sequentially.  Allocator-page reclamation
-        // happens inside the helper after every per-drive cycle so a
-        // long refresh list doesn't accumulate freed-but-not-decommitted
-        // pages.
-        for &letter in &drives_to_refresh {
-            self.refresh_one_drive(letter).await;
+        for (letter, source) in plan.reload {
+            match self.reload_one_drive(letter, source).await {
+                ReloadOutcome::Reloaded => report.reloaded.push(letter),
+                ReloadOutcome::LeftMemory => report.skipped.push(letter),
+                ReloadOutcome::Failed(reason) => report.failed.push(RefreshFailure {
+                    drive: letter,
+                    reason,
+                }),
+            }
+            // Reclaim what the replaced index and the MftIndex it was
+            // built from freed, drive by drive, so a long list does not
+            // pile up freed-but-committed pages.
+            release_allocator_pages();
         }
+
+        report.skipped.sort_unstable();
+        report.failed.sort_unstable_by_key(|failure| failure.drive);
+        report.finished_unix_ms = crate::cache::unix_now_ms();
+        self.store_last_refresh(report.clone());
 
         self.set_ready().await;
         self.events.emit(DaemonEvent::RefreshComplete {
-            drives_refreshed: drives_to_refresh.len(),
+            drives_refreshed: report.reloaded.len(),
         });
+        drop(permit);
+        report
     }
 
-    /// Refresh a single drive in-place.
-    ///
-    /// Looks up the drive's `IndexSource` in the current snapshot,
-    /// reloads it on a blocking thread, swaps the result into the
-    /// shared index on success, and traces the outcome of every arm
-    /// of the resulting `Result<Result<_, _>, JoinError>`.  Caller
-    /// holds no locks across the await points.
-    async fn refresh_one_drive(&self, letter: uffs_mft::platform::DriveLetter) {
-        let Some(source) = self.lookup_drive_source(letter).await else {
-            tracing::warn!(drive = %letter, "Drive not found for refresh");
-            return;
+    /// The outcome of the last refresh that finished, if any has.
+    pub(crate) fn last_refresh(&self) -> Option<RefreshReport> {
+        self.last_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keep `report` for [`Self::last_refresh`].
+    fn store_last_refresh(&self, report: RefreshReport) {
+        *self
+            .last_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
+    }
+
+    /// Sort the requested letters into what will be read again, what is
+    /// not in memory, and what the daemon does not hold at all.
+    async fn plan_refresh(&self, drives: &[DriveLetter]) -> RefreshPlan {
+        let registry = Arc::clone(&*self.index.read().await);
+        let mut wanted: Vec<DriveLetter> = if drives.is_empty() {
+            registry.loaded_letters()
+        } else {
+            drives.to_vec()
         };
+        wanted.sort_unstable();
+        wanted.dedup();
 
-        let result = tokio::task::spawn_blocking(move || match &source {
-            uffs_core::compact::IndexSource::MftFile(mft_path) => {
-                if Self::is_live_drive_marker(mft_path) && !Self::live_refresh_supported() {
-                    return Err(anyhow::anyhow!("Cannot refresh live drive on non-Windows"));
-                }
-                let mft_source = Self::resolve_refresh_mft_source(mft_path, letter);
-                uffs_core::compact::load_drive(&mft_source, false)
+        let mut plan = RefreshPlan {
+            reload: Vec::with_capacity(wanted.len()),
+            skipped: Vec::new(),
+            unknown: Vec::new(),
+        };
+        for letter in wanted {
+            match registry.iter().find(|shard| shard.drive == letter) {
+                None => plan.unknown.push(letter),
+                Some(shard) => match shard.body() {
+                    Some(body) => plan.reload.push((letter, body.source.clone())),
+                    None => plan.skipped.push(letter),
+                },
             }
-        })
-        .await;
-
-        self.apply_refresh_result(letter, result).await;
-
-        // Reclaim pages freed by the old drive index and MftIndex temporaries.
-        release_allocator_pages();
+        }
+        plan
     }
 
-    /// Trace + dispatch the `Result<Result<_, _>, JoinError>` returned
-    /// by [`crate::index::IndexManager::refresh_one_drive`]'s `spawn_blocking`.
-    /// On success defers
-    /// to [`crate::index::IndexManager::apply_refresh_success`]; on either
-    /// error arm emits the matching error trace.
-    async fn apply_refresh_result(
-        &self,
-        letter: uffs_mft::platform::DriveLetter,
-        result: Result<
-            anyhow::Result<(
-                uffs_core::compact::DriveCompactIndex,
-                uffs_core::compact::LoadTiming,
-            )>,
-            tokio::task::JoinError,
-        >,
-    ) {
-        match result {
+    /// Read one drive's source again on the blocking pool and swap the
+    /// result in. Holds no lock across the read.
+    async fn reload_one_drive(&self, letter: DriveLetter, source: IndexSource) -> ReloadOutcome {
+        let request = ReloadRequest {
+            letter,
+            source,
+            device_path: self.device_paths.read().await.get(&letter).cloned(),
+            no_cache: self.reload_no_cache.load(Ordering::Relaxed),
+        };
+        let reloader = Arc::clone(&self.drive_reloader);
+        let joined = tokio::task::spawn_blocking(move || reloader.reload(&request)).await;
+
+        match joined {
             Ok(Ok((new_drive, timing))) => {
-                self.apply_refresh_success(letter, new_drive, &timing).await;
+                if self.swap_reloaded_body(letter, new_drive, &timing).await {
+                    ReloadOutcome::Reloaded
+                } else {
+                    ReloadOutcome::LeftMemory
+                }
             }
-            Ok(Err(refresh_err)) => {
-                tracing::error!(drive = %letter, error = %refresh_err, "Failed to refresh drive");
+            Ok(Err(reload_err)) => {
+                tracing::error!(drive = %letter, error = %reload_err, "Failed to refresh drive");
+                ReloadOutcome::Failed(format!("{reload_err:#}"))
             }
             Err(join_err) => {
                 tracing::error!(drive = %letter, error = %join_err, "Task panicked during refresh");
+                ReloadOutcome::Failed(format!("the reload stopped before it finished: {join_err}"))
             }
         }
     }
 
-    /// Snapshot-bounded lookup of a drive's recorded `IndexSource`.
+    /// Put a reloaded body in the place of the one the drive holds.
     ///
-    /// Returned by clone so the caller can hand the source to
-    /// `spawn_blocking` without keeping the read guard alive across
-    /// the await.
-    async fn lookup_drive_source(
+    /// Returns `false`, changing nothing, when the drive is no longer in
+    /// memory: parked, made cold or forgotten while its source was read.
+    /// Bringing it back here would overrule whatever removed it.
+    ///
+    /// The drive keeps its counters. Its idle clock starts again, so the
+    /// demote controller does not park a drive the moment someone has
+    /// asked for it to be read afresh.
+    async fn swap_reloaded_body(
         &self,
-        letter: uffs_mft::platform::DriveLetter,
-    ) -> Option<uffs_core::compact::IndexSource> {
-        let snap = self.snapshot().await;
-        snap.drives
-            .iter()
-            .find(|dr| dr.letter == letter)
-            .map(|dr| dr.source.clone())
-    }
-
-    /// Successful-refresh fanout: hot-swap the drive in the shared
-    /// snapshot, trace the new record count + per-stage timings, and
-    /// emit `DriveRefreshed` so subscribers (TUI, daemon-events RPC)
-    /// stay in lockstep with the index.
-    async fn apply_refresh_success(
-        &self,
-        letter: uffs_mft::platform::DriveLetter,
-        new_drive: uffs_core::compact::DriveCompactIndex,
-        timing: &uffs_core::compact::LoadTiming,
-    ) {
+        letter: DriveLetter,
+        new_drive: DriveCompactIndex,
+        timing: &LoadTiming,
+    ) -> bool {
         let records = new_drive.records.len();
-        self.replace_drive(letter, new_drive).await;
+        let mut guard = self.index.write().await;
+        let Some(new_registry) = guard.replace_warm_body(letter, Arc::new(new_drive)) else {
+            drop(guard);
+            tracing::info!(
+                drive = %letter,
+                "Drive left memory while it was being refreshed; nothing swapped"
+            );
+            return false;
+        };
+        if let Some(shard) = new_registry.iter().find(|shard| shard.drive == letter) {
+            shard.stats.mark_loaded_at(crate::cache::unix_now_ms());
+        }
+        *guard = Arc::new(new_registry);
+        drop(guard);
+        self.bump_index_version();
+
         tracing::info!(
             drive = %letter,
             records,
@@ -167,61 +308,6 @@ impl IndexManager {
             compact_ms: timing.compact,
             trigram_ms: timing.trigram,
         });
-    }
-
-    /// Map a cached drive's recorded MFT source path back to a
-    /// reloadable [`MftSource`].
-    ///
-    /// A path like `"C:"` (length ≤ 2) is an opaque marker for a
-    /// live MFT scan — valid on Windows, rejected at the
-    /// [`IndexManager::refresh_one_drive`] call site on every other platform
-    /// via [`IndexManager::live_refresh_supported`].  Anything longer is an
-    /// on-disk `.mft` snapshot reloadable from disk on any platform.
-    ///
-    /// [`MftSource`]: uffs_core::compact::MftSource
-    fn resolve_refresh_mft_source(
-        mft_path: &std::path::Path,
-        letter: uffs_mft::platform::DriveLetter,
-    ) -> uffs_core::compact::MftSource {
-        if Self::is_live_drive_marker(mft_path) {
-            #[cfg(windows)]
-            {
-                uffs_core::compact::MftSource::Live(letter)
-            }
-            #[cfg(not(windows))]
-            {
-                // Caller (`live_refresh_supported`) gates this branch so
-                // we only reach it on Windows; the non-Windows
-                // construction here is unreachable but kept so the
-                // function remains total without a `Result` wrapper.
-                uffs_core::compact::MftSource::File(mft_path.to_path_buf(), Some(letter))
-            }
-        } else {
-            uffs_core::compact::MftSource::File(mft_path.to_path_buf(), Some(letter))
-        }
-    }
-
-    /// Path-shape test: a cached source whose stringified length is
-    /// ≤ 2 (e.g. `"C:"`) was originally a live MFT scan rather than
-    /// an on-disk snapshot.
-    pub(super) fn is_live_drive_marker(mft_path: &std::path::Path) -> bool {
-        mft_path.to_string_lossy().len() <= 2
-    }
-
-    /// Returns `true` when refreshing a live-drive marker is
-    /// supported on the current target.  Always `true` on Windows;
-    /// always `false` elsewhere because live MFT scanning needs
-    /// `\\.\<letter>:` raw-volume access that only Windows provides.
-    #[cfg(windows)]
-    const fn live_refresh_supported() -> bool {
         true
-    }
-
-    /// Non-Windows stub: live MFT scanning is unsupported on this
-    /// target, so callers must reject the live-drive marker before
-    /// reaching `resolve_refresh_mft_source`.
-    #[cfg(not(windows))]
-    const fn live_refresh_supported() -> bool {
-        false
     }
 }

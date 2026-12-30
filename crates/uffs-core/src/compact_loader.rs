@@ -9,12 +9,13 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use uffs_mft::index::MftIndex;
-
-use crate::compact::{DriveCompactIndex, INDEX_TTL_SECONDS, build_compact_index};
+use crate::compact::{DriveCompactIndex, build_compact_index};
 
 mod apply;
+mod read_index;
 mod rebuild;
+
+use read_index::CacheUse;
 
 /// What produced a given `DriveCompactIndex`.
 #[derive(Clone)]
@@ -112,6 +113,30 @@ pub fn load_drive(
     load_drive_then(source, no_cache, || {})
 }
 
+/// Read a drive's source again and build its compact index from what is
+/// there now, whatever the caches hold.
+///
+/// [`load_drive`] serves the `.uffs` index cache while it is young
+/// enough (on Windows with the journal replayed over it), so calling it a
+/// second time re-derives what the caller already has. This reads the
+/// capture file or the volume's MFT. With `no_cache` false the caches
+/// are rewritten from what was read, so the next start does not bring
+/// the old contents back; with `no_cache` true no compact cache is
+/// written.
+///
+/// One source is not read again: a read-only volume, whose cache the
+/// reader serves at any age because nothing on it can have changed.
+///
+/// # Errors
+///
+/// Returns an error if the source cannot be read or parsed.
+pub fn reload_drive(
+    source: &MftSource,
+    no_cache: bool,
+) -> anyhow::Result<(DriveCompactIndex, LoadTiming)> {
+    load_drive_with(source, CacheUse::for_reload(no_cache), || {})
+}
+
 /// [`load_drive`], running `on_cache_written` once the background compact
 /// cache save has written the file (never when no save runs or it fails).
 ///
@@ -126,6 +151,18 @@ pub fn load_drive(
 pub fn load_drive_then<F>(
     source: &MftSource,
     no_cache: bool,
+    on_cache_written: F,
+) -> anyhow::Result<(DriveCompactIndex, LoadTiming)>
+where
+    F: FnOnce() + Send + 'static,
+{
+    load_drive_with(source, CacheUse::for_load(no_cache), on_cache_written)
+}
+
+/// The one loader behind [`load_drive_then`] and [`reload_drive`].
+fn load_drive_with<F>(
+    source: &MftSource,
+    cache_use: CacheUse,
     on_cache_written: F,
 ) -> anyhow::Result<(DriveCompactIndex, LoadTiming)>
 where
@@ -167,11 +204,15 @@ where
     // guarantee.
     let mft_start = Instant::now();
     let mft_index = match source {
-        MftSource::File(path, _) => load_mft_index_from_file(path, drive_letter, no_cache)?,
+        MftSource::File(path, _) => {
+            read_index::load_mft_index_from_file(path, drive_letter, cache_use)?
+        }
         #[cfg(windows)]
-        MftSource::Live(ch) => load_mft_index_live(*ch, no_cache)?,
+        MftSource::Live(ch) => read_index::load_mft_index_live(*ch, cache_use)?,
         #[cfg(windows)]
-        MftSource::Device(device_path, ch) => load_mft_index_from_device(device_path, *ch)?,
+        MftSource::Device(device_path, ch) => {
+            read_index::load_mft_index_from_device(device_path, *ch)?
+        }
     };
     let mft_elapsed = mft_start.elapsed().as_millis();
 
@@ -193,7 +234,7 @@ where
     // Never persist an ephemeral VSS-snapshot-device read: it shares its
     // drive letter's cache key with the live drive but is a distinct,
     // point-in-time capture (see `MftSource::is_ephemeral_device`).
-    if !no_cache && !source.is_ephemeral_device() {
+    if cache_use.writes_compact_cache() && !source.is_ephemeral_device() {
         let t_compact_save = Instant::now();
         if let Err(err) =
             crate::compact_cache::save_compact_cache_background_then(&compact, on_cache_written)
@@ -264,7 +305,7 @@ pub fn load_drive_with_usn_refresh(
 ) -> anyhow::Result<(DriveCompactIndex, RefreshTiming)> {
     let total_start = Instant::now();
     let mft_start = Instant::now();
-    let mft_index = load_mft_index_live(drive_letter, /* no_cache = */ false)?;
+    let mft_index = read_index::load_mft_index_live(drive_letter, CacheUse::Reuse)?;
     let mft = mft_start.elapsed().as_millis();
 
     let (mut compact, compact_ms_inner, trigram_ms_inner) =
@@ -327,171 +368,6 @@ pub fn load_drive_with_usn_refresh(
     )
 }
 
-/// Parse a `.uffs` MFT file into `MftIndex`, choosing the parser that
-/// matches the file format.
-///
-/// IOCP captures must use `load_iocp_to_index` (unified `process_record`
-/// path) which mirrors the Windows LIVE inline parser exactly.  The
-/// generic `load_raw_to_index_with_options` dispatches IOCP to
-/// `load_iocp_capture_to_index` (`MftRecordMerger` multi-pass path) which
-/// produces different `total_stream_count` values and therefore
-/// different tree metrics (descendants, treesize) — a known parity
-/// divergence that we avoid by picking the right parser up front.
-fn parse_mft_file_to_index(
-    mft_path: &std::path::Path,
-    drive_letter: uffs_mft::platform::DriveLetter,
-) -> anyhow::Result<MftIndex> {
-    // `?` performs the `MftError → anyhow::Error` conversion via
-    // `From<MftError> for anyhow::Error`, matching the original
-    // inline call site's behaviour.
-    let is_iocp = uffs_mft::is_iocp_capture(mft_path).unwrap_or(false);
-    if is_iocp {
-        tracing::info!(
-            drive = %drive_letter,
-            "📼 IOCP capture detected — using unified process_record parser for parity"
-        );
-        return Ok(uffs_mft::load_iocp_to_index(mft_path)?);
-    }
-    let options = uffs_mft::raw::LoadRawOptions {
-        header_only: false,
-        volume_letter: Some(drive_letter),
-        forensic: false,
-    };
-    Ok(uffs_mft::MftReader::load_raw_to_index_direct(
-        mft_path, &options,
-    )?)
-}
-
-/// Kick off the post-parse background cache save and emit a matching
-/// tracing line for success or failure.
-fn spawn_mft_cache_save(index: &MftIndex, drive_letter: uffs_mft::platform::DriveLetter) {
-    match uffs_mft::cache::save_to_cache_background(
-        index,
-        drive_letter,
-        0,
-        0,
-        uffs_mft::usn::Usn::ZERO,
-    ) {
-        Ok(()) => {
-            tracing::info!(drive = %drive_letter, "💾 MFT cache save started (background)");
-        }
-        Err(err) => {
-            tracing::warn!(
-                drive = %drive_letter,
-                error = %err,
-                "Failed to start .uffs cache save"
-            );
-        }
-    }
-}
-
-/// Load `MftIndex` from an offline file (cache → cold parse).
-fn load_mft_index_from_file(
-    mft_path: &std::path::Path,
-    drive_letter: uffs_mft::platform::DriveLetter,
-    no_cache: bool,
-) -> anyhow::Result<MftIndex> {
-    let cached = if no_cache {
-        None
-    } else {
-        uffs_mft::cache::load_cached_index(drive_letter, INDEX_TTL_SECONDS)
-    };
-    if let Some((cached_index, _header)) = cached {
-        tracing::info!(
-            drive = %drive_letter,
-            records = cached_index.records.len(),
-            "📦 Cache hit — loaded .uffs cache"
-        );
-        return Ok(cached_index);
-    }
-
-    tracing::info!(
-        drive = %drive_letter,
-        path = %mft_path.display(),
-        "📖 Parsing MFT file (delegating to uffs-mft)"
-    );
-    let parsed = parse_mft_file_to_index(mft_path, drive_letter)?;
-    spawn_mft_cache_save(&parsed, drive_letter);
-    Ok(parsed)
-}
-
-/// Load `MftIndex` from a live Windows volume (cache → cold read via IOCP).
-///
-/// Extracted from `load_drive` for readability; the workspace allows
-/// `clippy::single_call_fn` so this remains a one-call helper rather
-/// than being inlined.
-#[cfg(windows)]
-fn load_mft_index_live(
-    drive_letter: uffs_mft::platform::DriveLetter,
-    no_cache: bool,
-) -> anyhow::Result<MftIndex> {
-    use anyhow::Context as _;
-
-    let read_index = async {
-        let reader = uffs_mft::MftReader::open(drive_letter)
-            .with_context(|| format!("Failed to open drive {drive_letter}:"))?;
-        if no_cache {
-            reader
-                .read_all_index()
-                .await
-                .with_context(|| format!("Failed to read MFT fresh for drive {drive_letter}:"))
-        } else {
-            reader
-                .read_index_cached(INDEX_TTL_SECONDS)
-                .await
-                .with_context(|| format!("Failed to read MFT for drive {drive_letter}:"))
-        }
-    };
-
-    // Run the async MFT read synchronously.
-    //
-    // This function is called from multiple contexts:
-    //   - Tokio worker threads (CLI `#[tokio::main]`)
-    //   - Tokio blocking threads (daemon `JoinSet::spawn_blocking`)
-    //   - No runtime at all (standalone tests)
-    //
-    // A dedicated current-thread runtime is always safe regardless of the
-    // calling context.  The ~50µs overhead is negligible against seconds of
-    // MFT I/O.  This avoids `block_in_place` (panics on blocking threads)
-    // and `handle.block_on` (panics inside a runtime context).
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(read_index)
-}
-
-/// Load `MftIndex` fresh from a VSS snapshot device path.
-///
-/// Always a fresh read — deliberately never consults or populates the
-/// drive-letter-keyed `.uffs` index cache (unlike
-/// [`load_mft_index_live`]/[`load_mft_index_from_file`]). See
-/// [`MftSource::is_ephemeral_device`] for why sharing that cache key
-/// would be a correctness bug, not just a missed optimization.
-#[cfg(windows)]
-fn load_mft_index_from_device(
-    device_path: &str,
-    drive_letter: uffs_mft::platform::DriveLetter,
-) -> anyhow::Result<MftIndex> {
-    use anyhow::Context as _;
-
-    let read_index = async {
-        let reader = uffs_mft::MftReader::open_device_path(device_path, drive_letter)
-            .with_context(|| format!("Failed to open snapshot device {device_path}"))?;
-        reader
-            .read_all_index()
-            .await
-            .with_context(|| format!("Failed to read MFT from snapshot device {device_path}"))
-    };
-
-    // See `load_mft_index_live`'s matching comment: a dedicated
-    // current-thread runtime is always safe regardless of the calling
-    // context (Tokio worker thread, blocking thread, or no runtime).
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(read_index)
-}
-
 /// Statistics from in-place USN patching.
 #[derive(Debug, Clone, Default)]
 pub struct PatchStats {
@@ -505,7 +381,8 @@ pub struct PatchStats {
     pub skipped: usize,
 }
 
-/// Refresh a drive by reloading from its original source.
+/// Refresh a drive by reading its original source again ([`reload_drive`]),
+/// with the caches rewritten from what was read.
 ///
 /// # Errors
 ///
@@ -525,7 +402,7 @@ pub fn refresh_drive(drive: &DriveCompactIndex) -> anyhow::Result<(DriveCompactI
             } else {
                 MftSource::File(path.clone(), Some(drive.letter))
             };
-            load_drive(&source, false)
+            reload_drive(&source, false)
         }
     }
 }

@@ -219,6 +219,9 @@ pub async fn run_daemon(config: DaemonConfig) -> anyhow::Result<()> {
         Arc::clone(&daemon_config),
     ));
     tracing::debug!(index_data_dir = ?idx.data_dir(), "Index manager created");
+    // A `--no-cache` daemon reads sources and leaves the caches alone; a
+    // refresh keeps to that.
+    idx.set_reload_no_cache(config.no_cache);
 
     let mft_files = startup::gather_mft_files(&config);
     let drives = startup::resolve_drive_list(&config);

@@ -186,30 +186,6 @@ fn infer_drive_letter_pins_canonical_mapping() {
     );
 }
 
-/// `is_live_drive_marker` distinguishes a cached source whose
-/// recorded path is the bare drive marker (e.g. `"C:"`) from a real
-/// on-disk MFT snapshot.  The threshold is `len <= 2` so a stray
-/// trailing backslash on Windows still counts as a real path.
-#[test]
-fn is_live_drive_marker_recognises_cached_volume_marker() {
-    use std::path::Path;
-
-    // The two canonical live-drive markers used by the cache layer.
-    assert!(IndexManager::is_live_drive_marker(Path::new("C:")));
-    assert!(IndexManager::is_live_drive_marker(Path::new("d:")));
-    // Single-char shorthand also classifies as live.
-    assert!(IndexManager::is_live_drive_marker(Path::new("D")));
-
-    // Anything ≥ 3 bytes is treated as an on-disk snapshot.
-    assert!(!IndexManager::is_live_drive_marker(Path::new("C:\\")));
-    assert!(!IndexManager::is_live_drive_marker(Path::new(
-        "C:\\snap\\C_mft.iocp"
-    )));
-    assert!(!IndexManager::is_live_drive_marker(Path::new(
-        "./C_mft.iocp"
-    )));
-}
-
 // ── Phase 0 telemetry: status() surfaces RSS + mimalloc committed ──
 
 /// `IndexManager::status` populates both `rss_bytes` and

@@ -25,7 +25,7 @@ pub use crate::compact_loader::apply_usn_patch;
 #[expect(deprecated, reason = "re-export kept for backward compatibility")]
 pub use crate::compact_loader::{
     IndexSource, LoadTiming, MftSource, PatchStats, load_drive, load_drive_then, load_mft_file,
-    refresh_drive,
+    refresh_drive, reload_drive,
 };
 use crate::compact_storage::ColumnStorage;
 use crate::path_trie::PathTrie;

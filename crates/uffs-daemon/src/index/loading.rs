@@ -17,8 +17,9 @@
 //! which performs the atomic registry pointer-swap and bumps the
 //! aggregate cache's `index_version`.  [`IndexManager::replace_drive`]
 //! lives in this module too because it mirrors `add_drive`'s swap
-//! semantics — used by the refresh path to update an
-//! already-loaded drive in place.
+//! semantics — used by the hot-load path when a drive that is
+//! already loaded is loaded again.  (The `refresh` RPC swaps the
+//! body in place instead; see `index/refresh.rs`.)
 //!
 //! The `set_ready` helper transitions the daemon out of the
 //! `Loading { drives_loaded, drives_total }` status and records
@@ -649,7 +650,8 @@ impl IndexManager {
         self.bump_index_version();
     }
 
-    /// Replace a drive by letter (for refresh) via atomic pointer swap.
+    /// Replace a drive by letter (for a repeated hot-load) via atomic pointer
+    /// swap.
     ///
     /// Builds a new snapshot with the old drive removed and the new one
     /// appended.  Write lock held for < 1 μs (pointer swap only).

@@ -86,7 +86,7 @@ impl RequestHandler {
             "stats" => self.handle_stats(id).await,
             "info" => self.handle_info(id, req).await,
             "load_drive" => self.handle_load_drive(id, req).await,
-            "refresh" => self.handle_refresh(id, req),
+            "refresh" => self.handle_refresh(id, req).await,
             "facet_values" => self.handle_facet_values(id, req).await,
             "keepalive" => self.handle_keepalive(id, req),
             "shutdown" => self.handle_shutdown(id, req),
@@ -540,29 +540,41 @@ impl RequestHandler {
     ///   `await_shutdown_then_force_exit` watchdog will `process::exit` after
     ///   the load-task timeout, terminating any in-flight refresh with the
     ///   runtime.
-    /// * **Error obs.:** [`IndexManager::refresh`] logs internally; no upward
-    ///   propagation.  The immediate ack returned to the client asserts only
-    ///   that the refresh was scheduled, not that it succeeded — clients poll
-    ///   `status` for completion.
+    /// * **Error obs.:** [`IndexManager::refresh`] logs internally and keeps a
+    ///   report of what each drive did, which `status` serves as
+    ///   `last_refresh`.  The immediate ack asserts only that the refresh was
+    ///   scheduled (`ok: true`) or says why it was not (`ok: false`: one is
+    ///   already running, or the index is still loading) — clients poll
+    ///   `status` for completion and for the outcome.
     /// * **Cancel behavior:** not cancellable; runs to completion or process
     ///   exit.
     ///
     /// See Phase 10c task-ownership inventory.
     ///
     /// [`IndexManager::refresh`]: crate::index::IndexManager::refresh
-    fn handle_refresh(&self, id: u64, req: &RpcRequest) -> String {
+    async fn handle_refresh(&self, id: u64, req: &RpcRequest) -> String {
         let refresh_params: RefreshParams = req
             .params
             .as_ref()
             .and_then(|val| serde_json::from_value(val.clone()).ok())
             .unwrap_or_default();
 
-        let idx_clone = alloc::sync::Arc::clone(&self.index);
-        tokio::spawn(async move {
-            idx_clone.refresh(&refresh_params.drives).await;
-        });
-
-        let result = serde_json::json!({"ok": true, "message": "refresh started"});
+        let result = match self.index.begin_refresh().await {
+            Ok(permit) => {
+                let idx_clone = alloc::sync::Arc::clone(&self.index);
+                tokio::spawn(async move {
+                    let report = idx_clone.refresh(&refresh_params.drives, permit).await;
+                    tracing::info!(
+                        reloaded = report.reloaded.len(),
+                        skipped = report.skipped.len(),
+                        failed = report.failed.len(),
+                        "Refresh finished"
+                    );
+                });
+                serde_json::json!({"ok": true, "message": "refresh started"})
+            }
+            Err(refusal) => serde_json::json!({"ok": false, "message": refusal.to_string()}),
+        };
         serde_json::to_string(&RpcResponse::success(id, result)).unwrap_or_default()
     }
 

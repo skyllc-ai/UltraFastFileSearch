@@ -38,7 +38,7 @@ mod transitions;
 mod wire_spec;
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
 use std::time::Instant;
@@ -191,14 +191,22 @@ pub(crate) struct IndexManager {
     /// step: `VolumeHandle::get_mft_extents` requires opening the *same*
     /// device the index came from, or it silently returns the wrong
     /// volume's layout (see that method's own doc comment in `uffs-mft`).
-    #[cfg_attr(
-        not(windows),
-        expect(
-            dead_code,
-            reason = "only read by physical_order's Windows-only reorder_impl"
-        )
-    )]
+    ///
+    /// [`Self::refresh`] reads it for the same reason: a drive that came
+    /// from a snapshot device is read again from that device, not from
+    /// the live volume of its letter.
     device_paths: RwLock<std::collections::HashMap<uffs_mft::platform::DriveLetter, String>>,
+    /// Source of a fresh index for a drive on `refresh`. Production wires
+    /// [`crate::cache::drive_reloader::SourceDriveReloader`]; the refresh
+    /// tests inject reloaders that answer from memory.
+    drive_reloader: Arc<dyn crate::cache::drive_reloader::DriveReloader>,
+    /// Whether a refresh leaves the on-disk caches as they are: the
+    /// daemon's `--no-cache`, set once by [`Self::set_reload_no_cache`].
+    reload_no_cache: AtomicBool,
+    /// Set while a refresh holds its permit ([`Self::begin_refresh`]).
+    refresh_running: Arc<AtomicBool>,
+    /// The outcome of the last refresh that finished.
+    last_refresh: StdMutex<Option<uffs_client::protocol::response::RefreshReport>>,
     /// Source for `Parked` / `Cold` shard bodies during
     /// promote-on-search.  Production paths use
     /// [`crate::cache::body_loader::DiskBodyLoader`]; the

@@ -195,6 +195,45 @@ pub struct StatusResponse {
     /// that predate this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_args: Option<Vec<std::ffi::OsString>>,
+    /// What the last `refresh` did, drive by drive.
+    ///
+    /// The `refresh` method answers as soon as the work is queued, and the
+    /// status goes back to `Ready` however it ends, so this is where a
+    /// client reads the outcome. Absent until a refresh has finished, and
+    /// from daemons that predate this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_refresh: Option<RefreshReport>,
+}
+
+/// The outcome of one `refresh`, surfaced in [`StatusResponse`].
+///
+/// Every drive the refresh was asked about is in exactly one of the three
+/// lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshReport {
+    /// Drives whose source was read again and whose index was swapped in.
+    #[serde(default)]
+    pub reloaded: Vec<uffs_mft::platform::DriveLetter>,
+    /// Drives left as they were because the daemon does not hold them in
+    /// memory (parked or cold). Such a drive is brought up to date from
+    /// the journal when a search next needs it.
+    #[serde(default)]
+    pub skipped: Vec<uffs_mft::platform::DriveLetter>,
+    /// Drives that could not be reloaded; each keeps the index it had.
+    #[serde(default)]
+    pub failed: Vec<RefreshFailure>,
+    /// When the refresh finished, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub finished_unix_ms: u64,
+}
+
+/// One drive a `refresh` could not reload, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshFailure {
+    /// Drive letter.
+    pub drive: uffs_mft::platform::DriveLetter,
+    /// What went wrong, in words meant for the person at the keyboard.
+    pub reason: String,
 }
 
 /// Live-update (USN journal) liveness, surfaced in [`StatusResponse`].
