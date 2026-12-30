@@ -303,7 +303,7 @@ memchr = "2.8.4"
 globset = "0.4.22"
 
 # ───── Time ─────
-chrono = { version = "0.4.46", features = ["serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 
 # ───── Directories / Path utilities ─────
 dirs-next = "2.0.0"

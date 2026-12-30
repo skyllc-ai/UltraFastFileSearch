@@ -546,7 +546,7 @@ pub(crate) async fn run_enhanced_phase2(
         roll_changelog_file(&new_version).context("Failed to roll CHANGELOG [Unreleased]")?;
         // CITATION.cff names the release too (same commit, same date as the
         // changelog roll).
-        let release_date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let release_date = jiff::ZonedDateTime::now().date().to_string();
         sync_citation_file(&new_version, &release_date)
             .context("Failed to sync CITATION.cff to the new version")?;
         state.version_incremented = true;

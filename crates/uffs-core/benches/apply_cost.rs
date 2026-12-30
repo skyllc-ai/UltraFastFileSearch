@@ -50,7 +50,6 @@ use core::hint::black_box;
 
 use anyhow as _;
 use bytemuck as _;
-use chrono as _;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use devicons as _;
 use globset as _;

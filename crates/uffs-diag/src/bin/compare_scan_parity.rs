@@ -773,7 +773,7 @@ fn write_markdown_report(results: &ComparisonResults, path: &Path) -> Result<()>
     writeln!(
         f,
         "Generated: {}",
-        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")
     )?;
     writeln!(f)?;
 

@@ -7,7 +7,7 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::path::Path;
 use std::process::Command;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::{Host, ProcOutput};
 
@@ -101,8 +101,8 @@ impl Host for SystemHost {
         std::env::var(key).ok()
     }
 
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 
     fn sleep_ms(&self, millis: u64) {
@@ -203,8 +203,7 @@ mod tests {
     #[test]
     fn now_is_after_year_2020() {
         let host = SystemHost::new();
-        let year_2020 = chrono::DateTime::<chrono::Utc>::from_timestamp(1_577_836_800, 0)
-            .expect("valid 2020 timestamp");
+        let year_2020 = jiff::Timestamp::constant(1_577_836_800, 0);
         assert!(host.now() > year_2020);
     }
 

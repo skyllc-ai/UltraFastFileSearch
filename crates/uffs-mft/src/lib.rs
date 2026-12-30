@@ -168,7 +168,6 @@ use anyhow as _;
 // Platform-specific dependencies (used on Windows only)
 #[cfg(not(windows))]
 use bitflags as _;
-use chrono as _;
 use clap as _;
 // Dev-dependencies (used in benchmarks and tests only)
 #[cfg(test)]
@@ -180,6 +179,7 @@ use hex as _;
 use hex as _;
 use hostname as _;
 use indicatif as _;
+use jiff as _;
 #[cfg(test)]
 use proptest as _;
 #[cfg(test)]
@@ -335,6 +335,10 @@ pub use platform::current_euid;
 // Unix: geteuid() == 0).  Exported unconditionally so uffs-cli and
 // uffs-daemon can gate mutating daemon commands on all targets.
 pub use platform::is_elevated;
+// The host's current UTC offset, from the operating system: the one number
+// behind every local time UFFS prints (CLI output, daemon file output, tool
+// reports).
+pub use platform::local_utc_offset_secs;
 // Re-export platform types
 // Core types (DriveType, MftBitmap, MftExtent) are pure data — available on all
 // platforms Windows-specific types and functions (VolumeHandle,

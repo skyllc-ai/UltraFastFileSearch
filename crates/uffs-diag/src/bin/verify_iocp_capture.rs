@@ -49,7 +49,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
-use chrono as _;
+use jiff as _;
 use rayon as _;
 use sha2::{Digest as _, Sha256};
 use uffs_diag as _;

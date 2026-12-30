@@ -15,6 +15,20 @@
 [advisories]
 # Deny all vulnerabilities
 version = 2
+# "Unmaintained" advisories are checked for the crates this workspace depends
+# on directly: those are the ones we can replace.  This is cargo-deny's
+# default since 0.21; it is written out so that the verdict does not change
+# with the tool version (cargo-deny up to 0.20 checked the whole graph, and
+# CI installs whatever version the pinned install-action carries).
+# Vulnerability advisories are checked for the whole graph either way.
+#
+# Seen behind this scope on 2026-12-29 (`unmaintained = "all"`), every one of
+# them transitive and none ours to replace: chrono (RUSTSEC-2026-0543, through
+# polars and rmcp), chrono-tz (RUSTSEC-2026-0555, polars), bincode
+# (RUSTSEC-2025-0141, polars-utils) and humantime (RUSTSEC-2026-0542,
+# polars-io -> object_store).  Our own code left chrono on that day.  Re-audit
+# at once if a vulnerability is filed against any of them.
+unmaintained = "workspace"
 ignore = [
   # quick-xml <0.41: unbounded namespace-declaration allocation in NsReader (DoS on
   # untrusted XML). Transitive-only: polars-io -> object_store 0.13 -> quick-xml ^0.39.
@@ -39,19 +53,6 @@ ignore = [
   # polars-io adopting object_store 0.14. Remove together with the ignore above.
   # See: https://rustsec.org/advisories/RUSTSEC-2026-0194
   "RUSTSEC-2026-0194",
-  # chrono is UNMAINTAINED (RUSTSEC-2026-0543): an advisory, not a vulnerability,
-  # no CVE, and no version to move to. Owner's decision of 2026-12-08: exempt,
-  # with the reason, as docenta did on 2026-11-17. Polars (chrono-tz, polars-time,
-  # polars-arrow) and the MCP library rmcp require it, so replacing our own uses
-  # would not remove it. Ours: the local time zone offset and the formatting of
-  # MFT timestamps in uffs-core / uffs-format, timestamps in the uffs-mft
-  # reports, uffs-bench, uffs-diag and the CI pipeline. None of them parses
-  # untrusted date text.
-  # Tracking: move our direct uses to a maintained crate (`jiff` or `time`, the
-  # advisory's own alternatives); drop this once polars and rmcp no longer
-  # require chrono; re-audit at once if a vulnerability is filed against it.
-  # See: https://rustsec.org/advisories/RUSTSEC-2026-0543
-  "RUSTSEC-2026-0543",
 ]
 
 [licenses]

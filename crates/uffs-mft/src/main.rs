@@ -54,6 +54,9 @@ use crossbeam_channel as _;
 use dirs_next as _;
 #[cfg(test)]
 use hex as _;
+// Benchmark dependencies (used by bench/bench-all commands on Windows)
+#[cfg(not(windows))]
+use hostname as _;
 // Platform-gated dependencies (used on Windows only)
 #[cfg(not(windows))]
 use indicatif as _;
@@ -88,9 +91,6 @@ use uffs_security as _;
 use uffs_text as _;
 use zerocopy as _;
 use zstd as _;
-// Benchmark dependencies (used by bench/bench-all commands on Windows)
-#[cfg(not(windows))]
-use {chrono as _, hostname as _};
 
 /// CLI definitions for the `uffs-mft` binary.
 mod cli;

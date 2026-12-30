@@ -11,8 +11,8 @@
 // Linked for this crate's diagnostic binaries, which call
 // `uffs_version::handle_version!` in `main`; the library does not use it.
 use anyhow as _;
-use chrono as _;
 use hex as _;
+use jiff as _;
 use rayon as _;
 use sha2 as _;
 use uffs_mft as _;

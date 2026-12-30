@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -47,9 +47,9 @@ pub struct StepRecord {
     /// Artifact paths the step produced.
     pub outputs: Vec<String>,
     /// When the step started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the step finished, if it did.
-    pub finished_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<Timestamp>,
 }
 
 /// The operator decisions that scope a run (and feed step `input_hash`es).
@@ -73,9 +73,9 @@ pub struct State {
     /// Suite version that wrote this state.
     pub suite_version: String,
     /// When the run started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the state was last written.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Operator decisions scoping the run.
     pub decisions: Decisions,
     /// Tools acquired by the suite and their keep/remove disposition.

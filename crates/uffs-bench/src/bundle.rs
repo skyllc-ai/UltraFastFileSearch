@@ -21,7 +21,7 @@ use crate::host::Host;
 /// creating nothing.
 #[must_use]
 pub fn bundle_path(host: &dyn Host, root: &Path, version: &str) -> PathBuf {
-    let stamp = host.now().format("%Y%m%dT%H%M%SZ").to_string();
+    let stamp = host.now().strftime("%Y%m%dT%H%M%SZ").to_string();
     root.join(format!("bench-{stamp}-v{version}"))
 }
 

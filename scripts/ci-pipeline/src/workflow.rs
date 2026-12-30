@@ -24,7 +24,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -134,9 +134,9 @@ pub(crate) struct WorkflowState {
     /// Coarse-grained phase.  See [`WorkflowPhase`].
     pub phase: WorkflowPhase,
     /// When this workflow was started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When this workflow finished (only set on transition to `Completed`).
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
     /// Last `current_version` that actually shipped — rolled forward
     /// on `Completed`.
     pub last_successful_version: String,
@@ -226,7 +226,7 @@ impl WorkflowState {
         );
         self.phase = new_phase;
         if new_phase == WorkflowPhase::Completed {
-            self.completed_at = Some(Utc::now());
+            self.completed_at = Some(Timestamp::now());
             self.last_successful_version = self.current_version.clone();
             println!(
                 "🎉 Workflow completed successfully! Version: {}",
@@ -257,7 +257,7 @@ impl WorkflowState {
             current_version,
             workflow_id: Uuid::new_v4().to_string(),
             phase: WorkflowPhase::Clean,
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             completed_at: None,
             last_successful_version: "unknown".to_owned(),
             failure_count: 0,
@@ -380,7 +380,7 @@ impl Default for WorkflowState {
             current_version: "unknown".to_owned(),
             workflow_id: Uuid::new_v4().to_string(),
             phase: WorkflowPhase::Clean,
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             completed_at: None,
             last_successful_version: "unknown".to_owned(),
             failure_count: 0,
@@ -405,13 +405,13 @@ pub(crate) fn print_workflow_status(state: &WorkflowState) {
     println!("📍 Current Phase: {:?}", state.phase);
     println!(
         "⏰ Started: {}",
-        state.started_at.format("%Y-%m-%d %H:%M:%S UTC")
+        state.started_at.strftime("%Y-%m-%d %H:%M:%S UTC")
     );
 
     if let Some(completed) = state.completed_at {
         println!(
             "✅ Completed: {}",
-            completed.format("%Y-%m-%d %H:%M:%S UTC")
+            completed.strftime("%Y-%m-%d %H:%M:%S UTC")
         );
     }
 

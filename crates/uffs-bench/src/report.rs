@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike as _, Utc};
+use jiff::Timestamp;
 
 use crate::error::{BenchError, Result};
 use crate::host::Host;
@@ -56,7 +56,7 @@ pub struct ReportInputs {
     /// Coverage scope label (for example the participating drives).
     pub scope: String,
     /// When the draft was assembled.
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
     /// Rendered `## At a glance` header (`summary.md`), if present.
     pub summary_md: Option<String>,
     /// Rendered Stage 0a environment markdown (`env.md`), if present.
@@ -86,7 +86,7 @@ pub struct ReportInputs {
 }
 
 /// Suggested canonical `YYYY-MM-vX.Y.Z-<scope>.md` promotion name.
-fn promotion_name(generated_at: DateTime<Utc>, version: &str, scope: &str) -> String {
+fn promotion_name(generated_at: Timestamp, version: &str, scope: &str) -> String {
     // The header `scope` is human-readable ("C:, D:, …"); slugify it back to a
     // filename-safe compact form ("cd…").
     let collected: String = scope
@@ -99,10 +99,13 @@ fn promotion_name(generated_at: DateTime<Utc>, version: &str, scope: &str) -> St
     } else {
         &collected
     };
+    let date = generated_at
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     format!(
         "{year:04}-{month:02}-v{version}-{slug}.md",
-        year = generated_at.year(),
-        month = generated_at.month(),
+        year = date.year(),
+        month = date.month(),
     )
 }
 
@@ -237,7 +240,7 @@ pub fn render(inputs: &ReportInputs) -> String {
         // (so the old smushed "Scope: cdefghims" bullet is dropped).
         format!(
             "_Generated {} · suite v{}._",
-            inputs.generated_at.format("%Y-%m-%d %H:%M:%S UTC"),
+            inputs.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC"),
             inputs.version,
         ),
         embedded("## At a glance", inputs.summary_md.as_ref()),
@@ -442,15 +445,15 @@ pub fn assemble(host: &dyn Host, bundle_dir: &Path, version: &str, scope: &str) 
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
     use super::{REPORT_DRAFT, ReportInputs, assemble, render};
     use crate::host::{Call, MockHost};
     use crate::matrix::{CrossCell, Matrix, SoloCell};
 
     /// A fixed, deterministic instant (2023-11-14 UTC) for golden assertions.
-    fn fixed_now() -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(1_700_000_000, 0).expect("valid timestamp")
+    fn fixed_now() -> Timestamp {
+        Timestamp::constant(1_700_000_000, 0)
     }
 
     /// Fully-populated inputs for the renderer golden test.

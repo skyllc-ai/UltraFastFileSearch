@@ -398,7 +398,7 @@ mod tests {
     /// (header row + blank separator row before data).
     #[test]
     fn header_has_double_newline_blank_separator() {
-        let cfg = OutputConfig::new()
+        let cfg = OutputConfig::new(0)
             .with_columns("path,name")
             .with_separator(",")
             .with_quote("\"");
@@ -417,7 +417,7 @@ mod tests {
     /// regardless of `cfg.quote`.
     #[test]
     fn numeric_columns_are_unquoted() {
-        let cfg = OutputConfig::new()
+        let cfg = OutputConfig::new(0)
             .with_columns("name,size")
             .with_header(false)
             .with_quote("'");
@@ -431,7 +431,7 @@ mod tests {
     /// `--pos` / `--neg` drive flag-column rendering.
     #[test]
     fn flag_columns_honour_pos_neg() {
-        let cfg = OutputConfig::new()
+        let cfg = OutputConfig::new(0)
             .with_columns("hidden,system")
             .with_header(false)
             .with_quote("")
@@ -457,7 +457,7 @@ mod tests {
     /// (`scripts/tests/definitions/03-sort.toml`).
     #[test]
     fn extension_column_dot_gated_for_dotfiles_dotless_and_trailing_dot() {
-        let cfg = OutputConfig::new()
+        let cfg = OutputConfig::new(0)
             .with_columns("name,ext")
             .with_header(false)
             .with_quote("\"");

@@ -13,9 +13,9 @@
 // Suppress `unused_crate_dependencies` for deps consumed by the library crate
 // (`lib.rs` and its modules) rather than this thin binary, in line with the
 // workspace convention (see `uffs-daemon`/`uffs-mcp` `main.rs`).
-use chrono as _;
 use clap::Parser as _;
 use hex as _;
+use jiff as _;
 use serde as _;
 use serde_json as _;
 use sha2 as _;

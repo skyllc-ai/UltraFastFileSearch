@@ -483,15 +483,13 @@ fn assert_parity_bytes_match(
         .expect("CLI write_parity must succeed");
 
     // ── uffs_format path ──────────────────────────────────────
-    let tz_hours = tz_offset_secs / 3_600_i32;
-    let fmt_cfg = uffs_format::OutputConfig::new()
+    let fmt_cfg = uffs_format::OutputConfig::new(tz_offset_secs)
         .with_columns("parity")
         .with_header(true)
         .with_separator(",")
         .with_quote("\"")
         .with_pos("1")
         .with_neg("0")
-        .with_tz_offset_hours(tz_hours)
         .with_parity_compat(true);
     let mut fmt_bytes = Vec::new();
     uffs_format::write_rows(&fmt_cfg, rows, &mut fmt_bytes)
@@ -633,7 +631,7 @@ fn assert_columnar_bytes_match(
     .expect("CLI write_columnar must succeed");
 
     // ── uffs_format path ──────────────────────────────────────
-    let fmt_cfg = uffs_format::OutputConfig::new()
+    let fmt_cfg = uffs_format::OutputConfig::new(0)
         .with_columns(columns)
         .with_header(true)
         .with_separator(",")

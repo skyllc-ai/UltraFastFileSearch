@@ -108,7 +108,7 @@ tracing.workspace = true
 dirs-next.workspace = true
 memmap2.workspace = true
 
-# libc: macOS proc_pidpath (verify.rs), local time (format.rs), fstat (stdout_kind.rs)
+# libc: macOS proc_pidpath (verify.rs), fstat (stdout_kind.rs)
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

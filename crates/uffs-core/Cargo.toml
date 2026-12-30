@@ -61,7 +61,6 @@ serde_json.workspace = true
 
 # Parallelization
 rayon.workspace = true
-chrono.workspace = true
 
 # Hashing (FxHashMap — fast, non-crypto hash for internal tables)
 rustc-hash.workspace = true

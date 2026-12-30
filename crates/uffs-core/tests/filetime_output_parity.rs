@@ -56,7 +56,6 @@
 // `uffs-mcp/tests/mcp_protocol.rs`.
 use anyhow as _;
 use bytemuck as _;
-use chrono as _;
 use criterion as _;
 use devicons as _;
 use globset as _;

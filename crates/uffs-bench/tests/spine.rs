@@ -13,7 +13,7 @@
 // part of it.  Naming the rest keeps `unused_crate_dependencies` exact on
 // every toolchain (newer nightlies stopped reporting it for bench, bin and
 // test targets; the pinned one still does), with no lint suppression.
-use chrono as _;
+use jiff as _;
 use serde as _;
 use tempfile as _;
 use thiserror as _;

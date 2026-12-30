@@ -217,11 +217,7 @@ pub(super) fn base_host(
     vss_available: bool,
     is_windows: bool,
 ) -> HostInfo {
-    let now_local = chrono::Local::now();
-    let utc_offset_minutes = {
-        use chrono::Offset as _;
-        now_local.offset().fix().local_minus_utc() / 60
-    };
+    let utc_offset_minutes = uffs_mft::local_utc_offset_secs() / 60;
     let elevated = uffs_mft::is_elevated();
     let cpu_cores = std::thread::available_parallelism().map_or(0, core::num::NonZeroUsize::get);
     HostInfo {
@@ -236,7 +232,7 @@ pub(super) fn base_host(
         cpu_cores,
         ram_bytes: uffs_mft::query_system_memory().total_bytes,
         utc_offset_minutes,
-        captured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        captured_at: crate::commands::clock::utc_stamp(),
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
         capture_mode: decide_capture_mode(installation_type, elevated, vss_available, is_windows),
     }

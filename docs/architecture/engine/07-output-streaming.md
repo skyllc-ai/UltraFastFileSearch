@@ -89,19 +89,19 @@ The `--separator` flag supports symbolic names:
 
 ## Timestamp Formatting
 
-UFFS converts Unix microseconds to local time display using a **fixed timezone offset** captured at startup:
+UFFS shows a file time (a raw FILETIME) as local time using a **fixed timezone offset** captured at startup:
 
 ```rust
-// Captured once at startup
-let timezone_offset_secs = chrono::Local::now().offset().local_minus_utc();
+// Captured once at startup: the operating system's current offset
+// (`localtime_r` on Unix, `GetTimeZoneInformation` on Windows).
+let timezone_offset_secs = uffs_mft::local_utc_offset_secs();
 
-// Applied to every timestamp
-fn format_timestamp(unix_micros: i64, offset_secs: i32) -> String {
-    // Convert Unix µs → chrono DateTime
-    // Apply fixed timezone offset
-    // Format as "YYYY-MM-DD HH:MM:SS"
-}
+// Applied to every timestamp (`uffs_format::append_datetime_native`)
+let local = uffs_time::filetime_with_tz_bias(filetime, timezone_offset_secs);
+let parts = uffs_time::filetime_to_calendar(local); // "YYYY-MM-DD HH:MM:SS"
 ```
+
+The CLI and the daemon read the offset from that one function. It asks the operating system and not a time zone database, because a database looked up by zone name does not follow Windows' "adjust for daylight saving time automatically" switch.
 
 **Timezone note:** Windows' `FileTimeToLocalFileTime()` uses the CURRENT timezone offset for ALL timestamps, ignoring historical DST transitions. UFFS follows the same Windows convention by capturing the offset once at startup and reusing it, rather than computing per-timestamp DST.
 

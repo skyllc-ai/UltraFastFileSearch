@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::{
     EnvFingerprint, EnvSpec, StateProbe, ToolProbe, ToolVersion, backfill_everything_gui_version,
@@ -12,8 +12,8 @@ use super::{
 use crate::host::{Call, MockHost, ProcOutput};
 
 /// A fixed, deterministic capture instant (2023-11-14 22:13:20 UTC).
-fn fixed_time() -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(1_700_000_000, 0).expect("valid timestamp")
+fn fixed_time() -> Timestamp {
+    Timestamp::constant(1_700_000_000, 0)
 }
 
 /// Build a scripted process output with the given stdout (empty stderr).

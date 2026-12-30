@@ -15,7 +15,7 @@ use core::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::ProcOutput;
 
@@ -66,7 +66,7 @@ pub struct MockHost {
     /// Lines emitted via `out`, in order.
     out_lines: RefCell<Vec<String>>,
     /// Current mock clock value returned by `now`.
-    clock: Cell<DateTime<Utc>>,
+    clock: Cell<Timestamp>,
     /// Whether the mock reports an interactive TTY.
     tty: bool,
     /// Whether the mock reports the process as elevated.
@@ -74,9 +74,7 @@ pub struct MockHost {
 }
 
 /// Deterministic default clock (a fixed, arbitrary instant in 2023).
-fn default_clock() -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap_or_else(Utc::now)
-}
+const DEFAULT_CLOCK: Timestamp = Timestamp::constant(1_700_000_000, 0);
 
 impl Default for MockHost {
     fn default() -> Self {
@@ -87,7 +85,7 @@ impl Default for MockHost {
             run_results: RefCell::new(VecDeque::new()),
             env: BTreeMap::new(),
             out_lines: RefCell::new(Vec::new()),
-            clock: Cell::new(default_clock()),
+            clock: Cell::new(DEFAULT_CLOCK),
             tty: true,
             elevated: false,
         }
@@ -146,7 +144,7 @@ impl MockHost {
 
     /// Builder: set the deterministic clock value returned by `now`.
     #[must_use]
-    pub fn with_now(self, now: DateTime<Utc>) -> Self {
+    pub fn with_now(self, now: Timestamp) -> Self {
         self.clock.set(now);
         self
     }
@@ -277,7 +275,7 @@ impl super::Host for MockHost {
         self.env.get(key).cloned()
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         self.clock.get()
     }
 

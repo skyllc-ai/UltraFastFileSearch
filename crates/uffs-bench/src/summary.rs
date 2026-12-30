@@ -113,13 +113,13 @@ pub fn render_md(fp: &EnvFingerprint, drives: &[DriveRecord], benched: &[char]) 
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
 
     use super::*;
     use crate::env::ToolVersion;
 
-    fn fixed_time() -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(1_700_000_000, 0).expect("valid timestamp")
+    fn fixed_time() -> Timestamp {
+        Timestamp::constant(1_700_000_000, 0)
     }
 
     fn tool(name: &str, version: &str) -> ToolVersion {

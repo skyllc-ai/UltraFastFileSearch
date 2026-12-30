@@ -13,7 +13,7 @@
 use std::env;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BenchError, Result};
@@ -86,7 +86,7 @@ pub struct EnvSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvFingerprint {
     /// When the capture ran.
-    pub captured_at: DateTime<Utc>,
+    pub captured_at: Timestamp,
     /// Target OS (`std::env::consts::OS`).
     pub os: String,
     /// Target architecture (`std::env::consts::ARCH`).
@@ -493,7 +493,7 @@ pub fn render_md(fp: &EnvFingerprint) -> String {
          | RAM | {} |\n\
          \n### Tool versions\n\n\
          {tools}\n",
-        fp.captured_at.format("%Y-%m-%d %H:%M:%S UTC"),
+        fp.captured_at.strftime("%Y-%m-%d %H:%M:%S UTC"),
         fp.os,
         fp.arch,
         fp.hostname,

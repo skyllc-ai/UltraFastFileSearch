@@ -19,6 +19,9 @@ use uffs_polars::{Column, DataFrame, DataType};
 use super::{BASELINE_COLUMN_ORDER, OutputColumn};
 use crate::error::Result;
 
+/// Seconds in a day: the bound an offset from UTC has to stay under.
+const SECONDS_PER_DAY: u32 = 86_400;
+
 /// Output configuration for customizable formatting.
 #[derive(Debug, Clone)]
 pub struct OutputConfig {
@@ -49,10 +52,12 @@ pub struct OutputConfig {
 
 impl Default for OutputConfig {
     fn default() -> Self {
-        // Get current timezone offset once. On Windows,
-        // Windows' FileTimeToLocalFileTime() uses the CURRENT offset for all
-        // timestamps
-        let timezone_offset_secs = chrono::Local::now().offset().local_minus_utc();
+        // The host's current offset, read once and applied to every
+        // timestamp, as Windows' FileTimeToLocalFileTime() does.  It is the
+        // operating system's answer and the same function the CLI reads, so
+        // `--out=file` (written by the daemon) and the CLI's own output
+        // agree on every machine.
+        let timezone_offset_secs = uffs_mft::local_utc_offset_secs();
 
         Self {
             columns: None,
@@ -245,7 +250,12 @@ impl OutputConfig {
             BASELINE_COLUMN_ORDER
         };
 
-        let fixed_tz = chrono::FixedOffset::east_opt(self.timezone_offset_secs);
+        // A whole day or more is not an offset; such a value prints UTC.
+        let tz_offset_secs = if self.timezone_offset_secs.unsigned_abs() < SECONDS_PER_DAY {
+            self.timezone_offset_secs
+        } else {
+            0_i32
+        };
 
         let resolved_columns: Vec<_> = output_cols
             .iter()
@@ -289,7 +299,7 @@ impl OutputConfig {
 
                 match resolved_column {
                     Ok(series) => {
-                        self.write_value(&mut row_buffer, series, row_idx, fixed_tz.as_ref());
+                        self.write_value(&mut row_buffer, series, row_idx, tz_offset_secs);
                     }
                     Err(default_value) => {
                         // Column not in DataFrame - use appropriate default.
@@ -342,7 +352,7 @@ impl OutputConfig {
         row_buffer: &mut String,
         series: &Column,
         row_idx: usize,
-        fixed_tz: Option<&chrono::FixedOffset>,
+        tz_offset_secs: i32,
     ) {
         use uffs_polars::{AnyValue, TimeUnit};
 
@@ -416,7 +426,7 @@ impl OutputConfig {
                 }
             }
             DataType::Datetime(TimeUnit::Microseconds, _) => {
-                Self::append_filetime_value(row_buffer, series, row_idx, fixed_tz);
+                Self::append_filetime_value(row_buffer, series, row_idx, tz_offset_secs);
             }
             _ => {
                 if let Ok(val) = series.get(row_idx)
@@ -445,7 +455,7 @@ impl OutputConfig {
     /// conversion.
     ///
     /// Formatting therefore has to go through the FILETIME decomposition,
-    /// not `chrono::DateTime::from_timestamp` with Unix-micros semantics —
+    /// not a Unix-micros reading of the same number —
     /// using the latter produces year-6220 output for 2026-era timestamps
     /// (combined ~369-year + 10× unit offset between the two encodings,
     /// same bug class that caused the `append_datetime_native` regression
@@ -464,7 +474,7 @@ impl OutputConfig {
         row_buffer: &mut String,
         series: &Column,
         row_idx: usize,
-        fixed_tz: Option<&chrono::FixedOffset>,
+        tz_offset_secs: i32,
     ) {
         use uffs_polars::{AnyValue, TimeUnit};
 
@@ -476,7 +486,6 @@ impl OutputConfig {
             _ => None,
         };
         let Some(filetime) = filetime_opt else { return };
-        let tz_offset_secs: i32 = fixed_tz.map_or(0_i32, chrono::FixedOffset::local_minus_utc);
         let local_ft = uffs_time::filetime_with_tz_bias(filetime, tz_offset_secs);
         if let Some(uffs_time::CalendarParts {
             year,

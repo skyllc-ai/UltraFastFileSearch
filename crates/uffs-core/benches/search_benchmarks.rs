@@ -52,7 +52,6 @@
 // test targets; the pinned one still does), with no lint suppression.
 use anyhow as _;
 use bytemuck as _;
-use chrono as _;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use devicons as _;
 use globset as _;

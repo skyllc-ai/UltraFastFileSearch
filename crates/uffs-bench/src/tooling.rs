@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BenchError, CrumbError};
@@ -39,7 +39,7 @@ pub struct Acquisition {
     /// SHA-256 of the acquired bytes, hex-encoded.
     pub sha256: String,
     /// When it was acquired.
-    pub acquired_at: DateTime<Utc>,
+    pub acquired_at: Timestamp,
     /// Keep or remove at teardown.
     pub disposition: Disposition,
 }

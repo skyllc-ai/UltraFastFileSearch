@@ -15,7 +15,7 @@ mod system;
 use std::io;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 pub use mock::{Call, MockHost};
 pub use system::SystemHost;
 
@@ -123,7 +123,7 @@ pub trait Host {
     fn env(&self, key: &str) -> Option<String>;
 
     /// The current wall-clock time, in UTC.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 
     /// Pause execution for `millis` milliseconds.
     ///

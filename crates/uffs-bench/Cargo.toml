@@ -60,7 +60,7 @@ sha2.workspace = true
 hex.workspace = true
 
 # Timestamps recorded in the state file and on every step/acquisition.
-chrono.workspace = true
+jiff.workspace = true
 
 # CLI entry point (`main.rs`): mode/flag parsing for the orchestrator binary.
 clap = { workspace = true, features = ["derive", "env", "wrap_help"] }

@@ -43,6 +43,8 @@ mod extents;
 /// detection through [`Lcn::is_hole`] / [`Lcn::is_zero`] instead of
 /// open-coded `< 0` / `== 0` checks at every call site.
 pub mod lcn;
+/// The host's current offset from UTC, asked of the operating system.
+mod local_offset;
 /// NTFS metafile capture ($Boot, ...) from a live volume.
 pub mod metafile;
 /// Offline decoders for captured metafiles ($Boot geometry, $Bitmap free
@@ -72,6 +74,7 @@ pub use drive_pattern::split_drive_prefix;
 pub use ext_pattern::extensions_of_name_pattern;
 pub use extents::MftExtent;
 pub use lcn::Lcn;
+pub use local_offset::local_utc_offset_secs;
 // Export DriveType unconditionally (needed for tests), but Windows-specific
 // functions only on Windows
 pub use physical::{PhysicalDrive, physical_drives};

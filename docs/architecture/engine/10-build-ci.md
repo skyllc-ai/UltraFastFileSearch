@@ -73,7 +73,7 @@ uffs-cli ──► uffs-core ──► uffs-mft ──► uffs-polars ──► 
 | `aho-corasick` | 1.1.4 | Multi-pattern string matching |
 | `globset` | 0.4.18 | Glob pattern compilation |
 | `tracing` | 0.1.44 | Structured logging |
-| `chrono` | 0.4.44 | Timestamp formatting |
+| `jiff` | 1.1.1 | Time stamps in the tools' reports (not in search output) |
 | `criterion` | 0.8.2 | Benchmarking framework |
 
 ---

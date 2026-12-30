@@ -42,8 +42,8 @@ use std::env;
 use anyhow as _;
 #[cfg(windows)]
 use anyhow::{Context as _, Result};
-use chrono as _;
 use hex as _;
+use jiff as _;
 use rayon as _;
 use sha2 as _;
 use uffs_diag as _;

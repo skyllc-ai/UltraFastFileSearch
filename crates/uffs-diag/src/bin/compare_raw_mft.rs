@@ -33,8 +33,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
-use chrono as _;
 use hex as _;
+use jiff as _;
 use rayon as _;
 use sha2 as _;
 use uffs_diag as _;

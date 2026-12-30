@@ -24,7 +24,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::{BenchError, Result};
 use crate::gate::StepResult;
@@ -397,9 +397,9 @@ fn snapshot_cache(host: &dyn Host, guard: &mut RunGuard<'_>, cfg: &StageCfg) -> 
     Ok(())
 }
 
-/// Convert chrono wall-clock endpoints to a non-negative millisecond duration.
-fn elapsed_ms(start: DateTime<Utc>, end: DateTime<Utc>) -> u64 {
-    u64::try_from((end - start).num_milliseconds()).unwrap_or(0)
+/// Convert wall-clock endpoints to a non-negative millisecond duration.
+fn elapsed_ms(start: Timestamp, end: Timestamp) -> u64 {
+    u64::try_from((end - start).as_millis()).unwrap_or(0)
 }
 
 /// Parse the first integer found in `stdout` (UFFS `--count` row total).

@@ -19,8 +19,8 @@
 // part of it.  Naming the rest keeps `unused_crate_dependencies` exact on
 // every toolchain (newer nightlies stopped reporting it for bench, bin and
 // test targets; the pinned one still does), with no lint suppression.
-use chrono as _;
 use hex as _;
+use jiff as _;
 use rayon as _;
 use sha2 as _;
 use uffs_diag as _;

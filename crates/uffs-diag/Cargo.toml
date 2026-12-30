@@ -129,7 +129,7 @@ uffs-version.workspace = true
 anyhow.workspace = true
 
 # Date/time formatting for reports
-chrono.workspace = true
+jiff.workspace = true
 rayon.workspace = true
 
 # Cryptographic hashing for verification

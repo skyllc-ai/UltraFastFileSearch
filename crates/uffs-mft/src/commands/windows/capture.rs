@@ -117,7 +117,7 @@ fn build_manifest(
     Manifest {
         schema: 1,
         drive: drive.to_string(),
-        captured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        captured_at: crate::commands::clock::utc_stamp(),
         tool_version: env!("CARGO_PKG_VERSION").to_owned(),
         volume: VolumeInfo {
             serial: format!("0x{:016X}", vol.volume_serial_number),

@@ -71,11 +71,5 @@ rayon.workspace = true
 # Serde for `OutputColumn` (de)serialisation through the wire protocol.
 serde.workspace = true
 
-# Chrono: `OutputConfig::default()` picks up the host's local TZ offset.
-# Kept optional and narrow — only `Local::now().offset().local_minus_utc()`
-# from the `clock` feature.  Every other chrono code path stays in
-# `uffs-core`.
-chrono.workspace = true
-
 [lints]
 workspace = true

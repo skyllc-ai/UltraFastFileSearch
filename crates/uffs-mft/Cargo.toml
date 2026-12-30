@@ -90,7 +90,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 dirs-next.workspace = true
-chrono.workspace = true
+# Wall-clock stamps in the reports the tool commands write.
+jiff.workspace = true
 hostname.workspace = true
 rustc-hash.workspace = true
 zerocopy.workspace = true

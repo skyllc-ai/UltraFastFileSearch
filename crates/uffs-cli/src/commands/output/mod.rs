@@ -727,7 +727,8 @@ mod parity_flags {
 /// CURRENT timezone offset for ALL timestamps, ignoring historical
 /// DST transitions.
 ///
-/// Uses platform APIs (no chrono dependency) via `uffs-client`.
+/// The operating system's answer, from the function the daemon reads too
+/// (`uffs_mft::local_utc_offset_secs`, re-exported by `uffs-client`).
 static LOCAL_TZ_OFFSET_SECS: std::sync::LazyLock<i32> =
     std::sync::LazyLock::new(uffs_client::format::local_utc_offset_secs);
 

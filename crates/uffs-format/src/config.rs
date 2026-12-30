@@ -14,14 +14,20 @@ use crate::column::{OutputColumn, PARITY_COLUMN_ORDER};
 ///
 /// The defaults reproduce the legacy CLI behaviour (comma separator,
 /// double-quote quote character, header row on, positive / negative
-/// boolean rendered as `"1"` / `"0"`).  The TZ offset defaults to the
-/// host's local timezone, matching the pre-unification CLI behaviour.
+/// boolean rendered as `"1"` / `"0"`).
+///
+/// The offset from UTC has no default: [`Self::new`] takes it.  This crate
+/// only formats and does not ask the host which zone it is in; a caller
+/// that wants the host's local time passes
+/// `uffs_mft::local_utc_offset_secs()` (also reachable as
+/// `uffs_client::format::local_utc_offset_secs()`), and a caller that
+/// wants UTC passes `0`.
 ///
 /// # Field discipline (Phase 3b §3.4)
 ///
 /// All fields are `pub` because this is a **configuration DTO**:
-/// callers fill in the knobs they care about and rely on
-/// [`Default::default`] for the rest.  The builder methods
+/// callers fill in the knobs they care about and spread
+/// `..OutputConfig::new(offset)` for the rest.  The builder methods
 /// ([`Self::with_columns`], [`Self::with_separator`], etc.) layer
 /// fluent ergonomics on top but never claim sole-constructor status.
 ///
@@ -67,13 +73,12 @@ pub struct OutputConfig {
     pub parity_compat: bool,
 }
 
-impl Default for OutputConfig {
-    fn default() -> Self {
-        // Auto-detect the host's local offset once — matches the
-        // legacy CLI behaviour and `uffs-core::output::OutputConfig`
-        // before the v0.5.62 unification.
-        let timezone_offset_secs = chrono::Local::now().offset().local_minus_utc();
-
+impl OutputConfig {
+    /// Construct a config with the default field values and the given
+    /// offset from UTC, in seconds east of it (`-25200` for UTC−7, `0` for
+    /// UTC).
+    #[must_use]
+    pub fn new(timezone_offset_secs: i32) -> Self {
         Self {
             columns: None,
             separator: ",".to_owned(),
@@ -84,14 +89,6 @@ impl Default for OutputConfig {
             timezone_offset_secs,
             parity_compat: false,
         }
-    }
-}
-
-impl OutputConfig {
-    /// Construct a config with the default field values.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// Parse a comma-separated column spec.

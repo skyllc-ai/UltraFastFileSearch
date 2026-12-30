@@ -347,10 +347,9 @@ pub(crate) async fn cmd_bench_all(
 
     // Generate default output filename with timestamp
     let output_path = output.unwrap_or_else(|| {
-        let now = chrono::Local::now();
         PathBuf::from(format!(
             "uffs_benchmark_{}.json",
-            now.format("%Y%m%d_%H%M%S")
+            crate::commands::clock::local_file_stamp()
         ))
     });
 
@@ -427,7 +426,7 @@ pub(crate) async fn cmd_bench_all(
 
     // Build full report
     let report = FullBenchmarkReport {
-        timestamp: chrono::Local::now().to_rfc3339(),
+        timestamp: crate::commands::clock::local_stamp(),
         hostname: hostname::get().map_or_else(
             |_| "unknown".to_owned(),
             |h| h.to_string_lossy().to_string(),

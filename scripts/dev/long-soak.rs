@@ -2,7 +2,7 @@
 //! ```cargo
 //! [dependencies]
 //! anyhow = "1.0"
-//! chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+//! jiff = { version = "1.1", default-features = false, features = ["std"] }
 //! clap = { version = "4.0", features = ["derive"] }
 //! colored = "2.0"
 //! regex = "1.10"
@@ -77,9 +77,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use colored::Colorize;
+use jiff::Timestamp;
 use regex::Regex;
 
 // ── Tunables ──────────────────────────────────────────────────────────
@@ -306,7 +306,7 @@ struct OutputDir {
 
 impl OutputDir {
     fn new(out_root: PathBuf, gate: &str) -> Result<Self> {
-        let ts = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let ts = Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
         let root = out_root.join(format!("{gate}-{ts}"));
         fs::create_dir_all(&root)?;
         fs::create_dir_all(root.join("snapshots"))?;
@@ -1161,7 +1161,7 @@ fn spawn_churn_worker(
 fn phase7_latency_probe(daemon: &Daemon, churn_dir: &Path) -> Result<u128> {
     let unique = format!(
         "phase7-probe-{}.txt",
-        Utc::now().format("%Y%m%d%H%M%S%3f")
+        Timestamp::now().strftime("%Y%m%d%H%M%S%3f")
     );
     let path = churn_dir.join(&unique);
     fs::write(&path, "phase7 latency probe payload\n")?;
@@ -1515,7 +1515,7 @@ fn spawn_keep_warm_worker(
                 let _ = writeln!(
                     f,
                     "{} probe #{} {}",
-                    Utc::now().format("%Y-%m-%dT%H:%M:%SZ"),
+                    Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ"),
                     summary.fired,
                     if ok { "OK" } else { "ERR" }
                 );

@@ -7,6 +7,7 @@ use anyhow::Result;
 
 use crate::cli::{Commands, args};
 
+mod clock;
 mod extract_mft;
 mod load;
 mod metafile_info;

@@ -63,11 +63,11 @@ path = "src/main.rs"
 [dependencies]
 uffs-version.workspace = true
 anyhow = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 colored = { workspace = true }
 futures = { workspace = true }
 indicatif = { workspace = true }
+jiff = { workspace = true }
 num_cpus = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
