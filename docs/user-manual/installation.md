@@ -27,6 +27,20 @@ directly from [GitHub Releases](https://github.com/skyllc-ai/UltraFastFileSearch
 (§2). On any other platform (for example an Intel Mac or Linux on ARM64) you
 build from source (§5). Most users do not need to.
 
+```mermaid
+---
+title: Which way to install
+---
+flowchart TD
+  platform{"Your platform"}
+  platform -->|"Windows x64"| winget["WinGet (section 1), or a release zip (section 2)"]
+  platform -->|"macOS on Apple silicon, Linux x64"| script["The one-line installer above, or a release zip (section 2)"]
+  platform -->|"anything else"| source["Build from source (section 5)"]
+  winget --> verify(["Verify the installation (section 6)"])
+  script --> verify
+  source --> verify
+```
+
 ## 1. WinGet (Windows: Recommended)
 
 If you have the [Windows Package Manager](https://learn.microsoft.com/windows/package-manager/)

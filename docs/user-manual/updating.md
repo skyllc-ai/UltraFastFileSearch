@@ -11,6 +11,20 @@ inconsistent — it downloads, SHA-256-verifies, and atomically swaps every core
 binary in place (journaled, with automatic rollback on failure). If you're
 already current, it does nothing and touches no services.
 
+```mermaid
+---
+title: What uffs --update does to an install that WinGet does not manage
+---
+flowchart TD
+  check{"Behind the latest release, or inconsistent?"}
+  check -->|"no"| current(["Up to date: nothing is touched"])
+  check -->|"yes"| fetch["Download every core binary and verify its SHA-256"]
+  fetch --> swap["Swap each binary by an atomic rename; the old one stays as .bak"]
+  swap --> smoke{"Does the new image pass its smoke test?"}
+  smoke -->|"yes"| done(["Updated: the .bak files are removed"])
+  smoke -->|"no"| back(["Rolled back to the .bak files"])
+```
+
 > **WinGet installs:** use `uffs --update` here too. UFFS recognises a WinGet
 > install (its files live under `…\WinGet\Packages\…`) and hands the upgrade
 > to WinGet itself: it stops the daemon, stops the broker if it runs from the

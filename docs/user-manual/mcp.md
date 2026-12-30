@@ -14,12 +14,13 @@ setup beyond a single config line.
 
 ## How It Works
 
-```
-┌──────────────┐                    ┌──────────────┐              ┌─────────────┐
-│ AI Agent     │   MCP (stdio or    │ UFFS MCP     │  IPC socket  │ uffsd        │
-│ (Claude,     ├───HTTP)───────────▶│ Server       ├─────────────▶│ (in-memory   │
-│  Cursor, …)  │   JSON-RPC 2.0    │ (bridge)     │              │  MFT index)  │
-└──────────────┘                    └──────────────┘              └─────────────┘
+```mermaid
+---
+title: The MCP server is a bridge between the agent and the daemon
+---
+flowchart TD
+  agent["AI agent: Claude, Cursor and others"] -->|"MCP: JSON-RPC 2.0 over stdio or HTTP"| bridge["UFFS MCP server"]
+  bridge -->|"IPC socket"| daemon(["uffsd: the MFT index in memory"])
 ```
 
 The MCP server is a **thin bridge** — it translates MCP tool calls into

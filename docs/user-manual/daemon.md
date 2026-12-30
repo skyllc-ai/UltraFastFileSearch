@@ -7,12 +7,14 @@ Searches that would normally take 60+ seconds to load data complete in
 
 ## 1. Architecture
 
-```
-┌────────────┐                         ┌──────────────┐
-│ uffs CLI   ├──── JSON-RPC over ──────┤ uffsd        │
-│ uffs-tui   │     local IPC           │ (in-memory   │
-│ uffs --mcp │                         │  MFT index)  │
-└────────────┘                         └──────────────┘
+```mermaid
+---
+title: Every client talks to the one daemon
+---
+flowchart LR
+  cli["uffs, the command line"] -->|"JSON-RPC over local IPC"| daemon(["uffsd: the MFT index in memory"])
+  tui["uffs-tui, the terminal UI"] --> daemon
+  mcp["uffs --mcp, the MCP server"] --> daemon
 ```
 
 The daemon loads MFT data once at startup, then serves any number of
@@ -73,6 +75,23 @@ uffs --daemon start --drive C --drive D
 > start it from an Administrator terminal, or let `uffs --daemon start
 > --elevate` (or `UFFS_ELEVATE=1`) ask for elevation.
 
+```mermaid
+sequenceDiagram
+  title With the Access Broker installed, nothing you start runs elevated
+  autonumber
+  actor U as You
+  participant D as uffsd, not elevated
+  participant B as uffs-broker, a LocalSystem service
+  participant V as The NTFS drive
+  U->>D: uffs --daemon start
+  D->>B: asks for drive C
+  B->>V: opens the drive
+  B-->>D: hands the open drive over
+  D->>V: reads the MFT
+  D-->>U: ready to search
+  Note over U,D: no UAC prompt at any step
+```
+
 `uffs --daemon start` accepts `--mft-file`, `--data-dir`, `--drive`,
 `--no-cache`, `--elevate`, `--log-level` and `--log-file`, and refuses
 any other flag with a usage error (as `uffs --daemon load` does).
@@ -92,6 +111,24 @@ any client), the auto-start mechanism handles everything:
 3. The CLI waits for the daemon to become "Ready" (MFT loaded, index
    built).
 4. The CLI sends the search query over IPC.
+
+```mermaid
+sequenceDiagram
+  title The first search on a machine with no daemon running
+  autonumber
+  actor U as You
+  participant C as uffs
+  participant D as uffsd
+  U->>C: uffs *.txt
+  C->>C: read the PID file, probe the socket
+  C->>D: no daemon found: start one in the background
+  D->>D: load the MFT, build the index
+  D-->>C: Ready
+  C->>D: the search, over IPC
+  D-->>C: the rows
+  C-->>U: the results
+  Note over C,D: with a daemon running, a search goes straight to step 6
+```
 
 This means your first `uffs *.txt --data-dir ~/uffs_data` on a clean
 machine does everything: spawn daemon, load MFT, build index, search,
@@ -266,6 +303,20 @@ forever and the `Hot → Warm` idle threshold
 (`UFFS_HOT_TO_WARM_IDLE_SECS`, default 600 s) never fires — there is
 nothing `Hot` to demote.  The effective ladder is
 `Warm → Parked → Cold`.
+
+```mermaid
+---
+title: How a drive's index moves between the tiers
+---
+flowchart LR
+  load(["a drive is loaded"]) --> warm["Warm"]
+  warm -->|"30 min idle"| parked["Parked"]
+  parked -->|"24 h idle"| cold["Cold"]
+  cold -->|"a query"| warm
+  parked -->|"a query"| warm
+  preload(["uffs --daemon preload"]) --> hot["Hot"]
+  hot -->|"idle, once its pin has expired"| warm
+```
 
 For serving queries the two active tiers are **identical**: dispatch
 treats `Warm` and `Hot` as one set, and a `Hot` drive is not searched

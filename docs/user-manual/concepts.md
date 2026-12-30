@@ -328,6 +328,20 @@ The MFT contains everything UFFS needs except two things:
 2. **File contents** — the MFT records metadata, not data bytes.
    UFFS cannot search inside files.
 
+How a path is rebuilt, with made-up record numbers: each record names
+its parent, and the chain ends at record 5, which on every NTFS volume
+is the root directory.
+
+```mermaid
+---
+title: Following the parents gives C:\Work\Projects\report.docx
+---
+flowchart LR
+  file["report.docx (parent: record 9120)"] --> projects["Projects, record 9120 (parent: record 311)"]
+  projects --> work["Work, record 311 (parent: record 5)"]
+  work --> root(["record 5: the root of C:"])
+```
+
 > **Deep dive:** [Cache & Data Sources](cache-and-data.md)
 
 ## Quick Comparison Table

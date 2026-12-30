@@ -38,13 +38,13 @@ folders of `--data-dir` to the letters you name.
 
 ## 2. The Data Pipeline
 
-```
-MFT capture or            Index cache             In-memory index
-live drive       parse    (<L>_index.uffs) load   (daemon)
-  ──────────────────────▶  ──────────────────────▶  ┌──────────┐
-    ~10-30 s                   ~2-5 s               │ Ready to │
-    (first time only)          (later starts)       │  search  │
-                                                    └──────────┘
+```mermaid
+---
+title: From the MFT to an index that answers searches
+---
+flowchart TD
+  source["MFT capture or live drive"] -->|"parse: 5 to 67 s a drive, first time only"| cache["Index cache: one _index.uffs file per drive"]
+  cache -->|"load: 2 to 5 s a drive, later starts"| index(["The index in the daemon's memory: ready to search"])
 ```
 
 **First run (COLD):** The MFT data is parsed, the index is built, and

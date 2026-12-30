@@ -93,12 +93,12 @@ makes searches *faster*, not slower, because less data is returned.
 You may have noticed: the first search took several seconds, but the
 second one was instant.  That is the daemon.
 
-```
-┌─────────┐        IPC socket        ┌─────────────┐
-│ uffs CLI ├──────────────────────────┤ uffsd        │
-│          │   JSON-RPC over Unix     │  (in-memory  │
-└─────────┘   domain socket (Mac)     │   MFT index) │
-              named pipe (Windows)    └─────────────┘
+```mermaid
+---
+title: The command line asks; the daemon holds the index and answers
+---
+flowchart LR
+  cli["uffs, the command line"] -->|"JSON-RPC over a Unix domain socket (macOS, Linux) or a named pipe (Windows)"| daemon(["uffsd: the MFT index in memory"])
 ```
 
 - The daemon **starts automatically** on your first search.

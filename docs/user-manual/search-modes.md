@@ -19,6 +19,24 @@ UFFS auto-detects the mode from the pattern you type — no flag needed.
 Only a pattern that contains `\` or `/` looks at directory names; every
 other pattern is matched against the **file name** alone.
 
+The questions are asked in this order, so the first `yes` decides.  A
+drive in front (`C:`, §13) is taken off first and only says where to
+look.
+
+```mermaid
+---
+title: How UFFS reads the pattern you type
+---
+flowchart TD
+  start(["the pattern"]) --> regex{"Does it start with > ?"}
+  regex -->|"yes"| isregex["Regex, matched against the file name"]
+  regex -->|"no"| path{"Does it contain a backslash or a slash?"}
+  path -->|"yes"| ispath["Path-aware glob: directory names, then the file name"]
+  path -->|"no"| glob{"Does it contain * or ? ?"}
+  glob -->|"yes"| isglob["Glob, matched against the file name"]
+  glob -->|"no"| isliteral["Literal: every file name that contains the text"]
+```
+
 A pattern that begins with `-` would be read as a flag.  Put `--` before
 it: every token after `--` is the pattern, and options go before the `--`.
 `--begins-with` (its value may start with a dash) and a leading wildcard
