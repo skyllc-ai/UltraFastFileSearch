@@ -529,18 +529,28 @@ impl UffsClient {
             .map_err(|err| crate::error::ClientError::Protocol(err.to_string()))
     }
 
-    /// Trigger a drive refresh.
+    /// Ask the daemon to read the given drives again (every drive it holds
+    /// in memory, if `drives` is empty).
+    ///
+    /// Returns once the daemon has started the work, not when it is done:
+    /// the outcome arrives in the status as `last_refresh` and as the
+    /// `daemon.refresh_complete` event.
     ///
     /// # Errors
     ///
-    /// Returns a `ClientError` on connection, protocol, or timeout failure.
+    /// [`ClientError::DaemonError`](crate::error::ClientError::DaemonError)
+    /// when the daemon did not start a refresh: code
+    /// [`ERR_REFRESH_BUSY`](crate::protocol::ERR_REFRESH_BUSY) while
+    /// another one runs, [`ERR_NOT_READY`](crate::protocol::ERR_NOT_READY)
+    /// during its first load. Otherwise a `ClientError` on connection,
+    /// protocol, or timeout failure.
     pub async fn refresh(
         &mut self,
         drives: &[uffs_mft::platform::DriveLetter],
     ) -> Result<(), crate::error::ClientError> {
         let params = serde_json::json!({"drives": drives});
-        let _result = self.send_request("refresh", Some(params)).await?;
-        Ok(())
+        let result = self.send_request("refresh", Some(params)).await?;
+        crate::error::check_acknowledged("refresh", &result)
     }
 
     /// Look up detailed info for a specific file path.
@@ -564,8 +574,8 @@ impl UffsClient {
     ///
     /// Returns a `ClientError` on connection or timeout failure.
     pub async fn keepalive(&mut self) -> Result<(), crate::error::ClientError> {
-        let _result = self.send_request("keepalive", None).await?;
-        Ok(())
+        let result = self.send_request("keepalive", None).await?;
+        crate::error::check_acknowledged("keepalive", &result)
     }
 
     /// Commit C — **deep health check**: round-trip a cheap `status`
@@ -617,8 +627,8 @@ impl UffsClient {
         session_type: &str,
     ) -> Result<(), crate::error::ClientError> {
         let params = serde_json::json!({"session_type": session_type});
-        let _result = self.send_request("keepalive", Some(params)).await?;
-        Ok(())
+        let result = self.send_request("keepalive", Some(params)).await?;
+        crate::error::check_acknowledged("keepalive", &result)
     }
 
     /// Request graceful daemon shutdown.
@@ -637,8 +647,8 @@ impl UffsClient {
             .and_then(|content| content.lines().nth(3).map(ToOwned::to_owned))
             .unwrap_or_default();
         let params = serde_json::json!({"nonce": nonce});
-        let _result = self.send_request("shutdown", Some(params)).await?;
-        Ok(())
+        let result = self.send_request("shutdown", Some(params)).await?;
+        crate::error::check_acknowledged("shutdown", &result)
     }
 }
 

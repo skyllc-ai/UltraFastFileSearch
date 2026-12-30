@@ -2007,6 +2007,14 @@ fn tiering_error_codes_have_stable_values() {
     );
 }
 
+/// The codes a refused `refresh` carries. Clients older than the refusal
+/// show the daemon's error to their user by code and message, so a
+/// renumbering would reach them as a different error.
+#[test]
+fn refresh_refusal_codes_have_stable_values() {
+    assert_eq!([ERR_REFRESH_BUSY, ERR_NOT_READY], [-7_i32, -1_i32]);
+}
+
 /// Default-preload-pin-minutes constant pins the wire-level default a
 /// caller sees when [`PreloadParams::pin_minutes`] is `None`.  Changing
 /// it is a wire-format change because operators script around it.

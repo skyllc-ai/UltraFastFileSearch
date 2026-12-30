@@ -573,8 +573,8 @@ impl UffsClientSync {
             .and_then(|content| content.lines().nth(3).map(String::from))
             .unwrap_or_default();
         let params = serde_json::json!({ "nonce": nonce });
-        let _result = self.send_request("shutdown", Some(params))?;
-        Ok(())
+        let result = self.send_request("shutdown", Some(params))?;
+        crate::error::check_acknowledged("shutdown", &result)
     }
 
     /// Wait for the daemon to become ready (status == Ready).
@@ -688,18 +688,26 @@ impl UffsClientSync {
         serde_json::from_value(result).map_err(|err| ClientError::Protocol(err.to_string()))
     }
 
-    /// Refresh drives.
+    /// Ask the daemon to read the given drives again (every drive it holds
+    /// in memory, if `drives` is empty).
+    ///
+    /// Returns once the daemon has started the work, not when it is done:
+    /// the outcome arrives in the status as `last_refresh`.
     ///
     /// # Errors
     ///
-    /// Returns `ClientError` on I/O, protocol, or timeout failure.
+    /// [`ClientError::DaemonError`] when the daemon did not start a
+    /// refresh: code [`ERR_REFRESH_BUSY`](crate::protocol::ERR_REFRESH_BUSY)
+    /// while another one runs,
+    /// [`ERR_NOT_READY`](crate::protocol::ERR_NOT_READY) during its first
+    /// load. Otherwise a `ClientError` on I/O, protocol, or timeout failure.
     pub fn refresh(
         &mut self,
         drives: &[uffs_mft::platform::DriveLetter],
     ) -> Result<(), ClientError> {
         let params = serde_json::json!({"drives": drives});
-        let _result = self.send_request("refresh", Some(params))?;
-        Ok(())
+        let result = self.send_request("refresh", Some(params))?;
+        crate::error::check_acknowledged("refresh", &result)
     }
 
     /// Send a keepalive ping.
@@ -708,8 +716,8 @@ impl UffsClientSync {
     ///
     /// Returns `ClientError` on I/O or timeout failure.
     pub fn keepalive(&mut self) -> Result<(), ClientError> {
-        let _result = self.send_request("keepalive", None)?;
-        Ok(())
+        let result = self.send_request("keepalive", None)?;
+        crate::error::check_acknowledged("keepalive", &result)
     }
 
     /// Commit C — **deep health check**: round-trip a `status` RPC

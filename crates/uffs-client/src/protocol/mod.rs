@@ -242,6 +242,12 @@ pub const ERR_SEARCH_TIMEOUT: i32 = -5;
 /// concurrency cap (`UFFS_SEARCH_MAX_CONCURRENCY`) is saturated.  Nothing
 /// was scanned; retry shortly.
 pub const ERR_SEARCH_BUSY: i32 = -6;
+/// A `refresh` was asked for while another one is still running.
+///
+/// Nothing was started; the running refresh's outcome arrives in the
+/// status as `last_refresh`. A `refresh` during the first load is refused
+/// with [`ERR_NOT_READY`].
+pub const ERR_REFRESH_BUSY: i32 = -7;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Method parameters

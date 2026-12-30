@@ -71,9 +71,91 @@ pub enum ClientError {
     },
 }
 
+/// The code of a [`ClientError::DaemonError`] built from an answer that
+/// declined in its result (`"ok": false`) instead of sending an error.
+///
+/// No released daemon answers that way; the check keeps such an answer
+/// from reading as success.
+pub const DECLINED_WITHOUT_CODE: i32 = 0;
+
+/// Turn the daemon's answer to a request that returns nothing but "done"
+/// into the caller's result.
+///
+/// Anything but an explicit `"ok": false` is an acknowledgement, so an
+/// older daemon whose answer carries no `ok` field still reads as one.
+///
+/// # Errors
+///
+/// [`ClientError::DaemonError`] with the daemon's `message` when the
+/// answer says `"ok": false`.
+pub(crate) fn check_acknowledged(
+    method: &str,
+    result: &serde_json::Value,
+) -> Result<(), ClientError> {
+    if result.get("ok").and_then(serde_json::Value::as_bool) != Some(false) {
+        return Ok(());
+    }
+    let message = result
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(
+            || format!("the daemon declined `{method}` and gave no reason"),
+            ToOwned::to_owned,
+        );
+    Err(ClientError::DaemonError {
+        code: DECLINED_WITHOUT_CODE,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ClientError;
+    use super::{ClientError, DECLINED_WITHOUT_CODE, check_acknowledged};
+
+    /// `"ok": true`, and an answer from a daemon that sends no `ok` at
+    /// all, are both an acknowledgement.
+    #[test]
+    fn an_answer_that_does_not_say_no_is_an_acknowledgement() {
+        for answer in [
+            serde_json::json!({"ok": true, "message": "refresh started"}),
+            serde_json::json!({"ok": true}),
+            serde_json::json!({}),
+            serde_json::json!(null),
+        ] {
+            assert!(
+                check_acknowledged("refresh", &answer).is_ok(),
+                "not a refusal: {answer}"
+            );
+        }
+    }
+
+    /// `"ok": false` reaches the caller as an error that carries the
+    /// daemon's own words.
+    #[test]
+    fn an_answer_that_says_no_is_an_error_with_the_reason() {
+        let declined = serde_json::json!({"ok": false, "message": "a refresh is already running"});
+        let Err(ClientError::DaemonError { code, message }) =
+            check_acknowledged("refresh", &declined)
+        else {
+            panic!("an explicit no must be a daemon error");
+        };
+        assert_eq!(
+            (code, message.as_str()),
+            (DECLINED_WITHOUT_CODE, "a refresh is already running")
+        );
+
+        let silent = serde_json::json!({"ok": false});
+        let Err(ClientError::DaemonError {
+            message: stand_in, ..
+        }) = check_acknowledged("keepalive", &silent)
+        else {
+            panic!("an explicit no must be a daemon error");
+        };
+        assert_eq!(
+            stand_in,
+            "the daemon declined `keepalive` and gave no reason"
+        );
+    }
 
     /// `DaemonNeedsElevation` Display output includes the daemon path
     /// verbatim so the CLI formatter and downstream tooling can rely
