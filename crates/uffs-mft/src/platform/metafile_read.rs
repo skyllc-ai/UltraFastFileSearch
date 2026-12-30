@@ -11,6 +11,8 @@
 //! in [`crate::platform::metafile`] and [`crate::platform::metafile_decode`].
 
 use super::metafile::MetafileKind;
+#[cfg(windows)]
+use super::run_read::{read_runs, read_runs_sparse_compact};
 use crate::error::{MftError, Result};
 use crate::platform::DriveLetter;
 
@@ -79,7 +81,11 @@ fn read_frs_record(
     let offset = handle.mft_byte_offset() + frs * u64::from(vol.bytes_per_file_record_segment);
     let mut record = vec![0_u8; record_size];
     super::volume::read_handle_at(handle.raw_handle(), offset, &mut record)?;
-    crate::parse::apply_fixup(&mut record);
+    if !crate::parse::apply_fixup(&mut record) {
+        return Err(MftError::InvalidData(format!(
+            "FRS {frs}: not a FILE record, or one of its sectors is torn"
+        )));
+    }
     Ok(record)
 }
 
@@ -205,103 +211,6 @@ fn read_data_stream(
 ) -> Result<Vec<u8>> {
     let (runs, size) = resolve_data_runs(handle, vol, frs, stream_name)?;
     read_runs(handle.raw_handle(), &runs, vol.bytes_per_cluster, size)
-}
-
-/// Assemble a stream's data runs into a `data_size`-byte buffer. Raw volume
-/// reads must be sector-aligned in length, so allocate the whole
-/// cluster-aligned span the runs cover (≥ `data_size`), read each run in full,
-/// then truncate to the real `data_size` (a last read clamped to a
-/// non-cluster-aligned `data_size` fails with `ERROR_INVALID_PARAMETER`).
-/// Sparse runs stay zeroed.
-#[cfg(windows)]
-fn read_runs(
-    handle: windows::Win32::Foundation::HANDLE,
-    runs: &[crate::ntfs::DataRun],
-    bytes_per_cluster: u32,
-    data_size: u64,
-) -> Result<Vec<u8>> {
-    let bpc = u64::from(bytes_per_cluster);
-    let allocated: u64 = runs.iter().map(|run| run.cluster_count * bpc).sum();
-    let capacity = usize::try_from(allocated.max(data_size)).map_err(|_err| {
-        MftError::InvalidData("metafile stream size exceeds usize::MAX".to_owned())
-    })?;
-    let mut buf = alloc_zeroed(capacity)?;
-    let mut offset: usize = 0;
-
-    for run in runs {
-        let run_bytes = usize::try_from(run.cluster_count * bpc).map_err(|_err| {
-            MftError::InvalidData("metafile run byte count exceeds usize::MAX".to_owned())
-        })?;
-        if !run.is_sparse() {
-            // Cluster-aligned offset + length → sector-aligned raw read.
-            let disk_offset = crate::index::nonneg_to_u64(run.lcn.raw() * bpc.cast_signed());
-            let Some(window) = buf.get_mut(offset..offset + run_bytes) else {
-                return Err(MftError::InvalidData(format!(
-                    "metafile run at offset {offset} len {run_bytes} exceeds buffer {capacity}"
-                )));
-            };
-            super::volume::read_handle_at(handle, disk_offset, window)?;
-        }
-        offset = offset.saturating_add(run_bytes);
-    }
-
-    let final_len = usize::try_from(data_size).unwrap_or(capacity).min(capacity);
-    buf.truncate(final_len);
-    Ok(buf)
-}
-
-/// Allocate a zeroed buffer, failing cleanly (not aborting) when a sparse
-/// stream's span is too large to materialize.
-#[cfg(windows)]
-fn alloc_zeroed(capacity: usize) -> Result<Vec<u8>> {
-    let mut buf: Vec<u8> = Vec::new();
-    buf.try_reserve_exact(capacity).map_err(|_err| {
-        MftError::InvalidData(format!(
-            "metafile stream too large to materialize: {capacity} bytes"
-        ))
-    })?;
-    buf.resize(capacity, 0);
-    Ok(buf)
-}
-
-/// Read only the non-sparse (allocated) runs of a stream, concatenated.
-///
-/// `$UsnJrnl:$J` is a sparse file whose logical size can reach hundreds of GB
-/// while the live journal is a tiny allocated tail (the purged prefix is a hole
-/// carrying no data). So this captures just the allocated bytes — each USN
-/// record is self-describing, so dropping the leading hole loses no data.
-#[cfg(windows)]
-fn read_runs_sparse_compact(
-    handle: windows::Win32::Foundation::HANDLE,
-    runs: &[crate::ntfs::DataRun],
-    bytes_per_cluster: u32,
-) -> Result<Vec<u8>> {
-    let bpc = u64::from(bytes_per_cluster);
-    let allocated: u64 = runs
-        .iter()
-        .filter(|run| !run.is_sparse())
-        .map(|run| run.cluster_count * bpc)
-        .sum();
-    let capacity = usize::try_from(allocated).map_err(|_err| {
-        MftError::InvalidData("metafile stream size exceeds usize::MAX".to_owned())
-    })?;
-    let mut buf = alloc_zeroed(capacity)?;
-    let mut offset: usize = 0;
-    for run in runs.iter().filter(|run| !run.is_sparse()) {
-        let run_bytes = usize::try_from(run.cluster_count * bpc).map_err(|_err| {
-            MftError::InvalidData("metafile run byte count exceeds usize::MAX".to_owned())
-        })?;
-        // Cluster-aligned offset + length → sector-aligned raw read.
-        let disk_offset = crate::index::nonneg_to_u64(run.lcn.raw() * bpc.cast_signed());
-        let Some(window) = buf.get_mut(offset..offset + run_bytes) else {
-            return Err(MftError::InvalidData(format!(
-                "metafile run at offset {offset} len {run_bytes} exceeds buffer {capacity}"
-            )));
-        };
-        super::volume::read_handle_at(handle, disk_offset, window)?;
-        offset = offset.saturating_add(run_bytes);
-    }
-    Ok(buf)
 }
 
 /// FRS of the `$Extend` metadata directory.

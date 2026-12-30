@@ -13,6 +13,8 @@
 //!   Service (Phase S2)
 //! - [`fs`] — Secure file operations: atomic write, secure delete, permissions,
 //!   file locking
+//! - [`process`] — Whether a process id names a running process: one probe for
+//!   stale PID files, `--daemon kill` and the runtime-directory sweep
 //! - [`runtime_dir`] — Daemon-private runtime tempfile lifecycle (Phase 2b
 //!   memory tiering): owner-only file creation, orphan-pid sweep, read-only
 //!   mmap behind a typed soundness wrapper
@@ -37,6 +39,7 @@ pub mod fs;
 pub mod keystore;
 /// Shared per-platform log-directory resolution for all UFFS binaries.
 pub mod log_dir;
+pub mod process;
 pub mod runtime_dir;
 
 /// In-process Authenticode (`WinVerifyTrust`) signature verification —

@@ -41,7 +41,7 @@
 #
 # Cost:
 #
-#   ~5-10 min per run on ubuntu-22.04.  `build-mode: none` means no
+#   ~5-10 min per run on a GitHub-hosted Ubuntu runner.  `build-mode: none` means no
 #   cargo build, no rust-cache, no debuginfo fetch — the Rust extractor
 #   parses source directly and emits a small DB (hundreds of MB rather
 #   than the multi-GB DB a compiled-extraction language like C++ would
@@ -93,7 +93,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # A failed analysis fails the run.  The workflow is not a required
     # check (Rust support is in public preview, see the header), so a

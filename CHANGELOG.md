@@ -14,6 +14,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.49] - 2026-12-29
+
+### Added
+
+- mft: `VolumeHandle::read_runs(runs, size)` reads the clusters of a run list from an open volume and returns exactly `size` bytes: sparse runs read as zeroes, runs past `size` are not read. Each read carries its own offset, so it works on a handle from the Access Broker and on one opened by device path alike; a caller no longer needs `raw_handle()` and a seek for it. A negative cluster number, a cluster size of zero and a length that overflows are `InvalidData` errors. A hole in a run list is the run `DataRun::is_sparse()` marks (cluster number zero), not the `-1` that marks a hole in a retrieval-pointer extent (`MftExtent`): a reader that tests `lcn < 0` on a run list takes a hole for cluster 0 and reads the boot sector
+- security: `uffs_security::process::process_state(pid)` answers `Running`, `Inaccessible` or `Gone` for a process id, on Windows, Linux and macOS. A process that has exited and whose parent has not collected it yet is `Gone` (Linux and macOS), where `kill(pid, 0)` alone still finds it. The daemon's PID-file check, the client's autostart and daemon control, the MCP server check and the runtime-directory sweep all ask this one function; the MCP check no longer starts `kill` or `tasklist` for it
+
+### Changed
+
+- broker: the signature check on a client answers with what it found (`valid`, `unsigned`, `tampered`, or `not trusted` with the status Windows returned) instead of yes or no, and every audit line carries it as `signature=`. Which answers pass is one constant, `CLIENT_SIGNATURE_POLICY`. It stays on "reject a tampered image", as before, because the published Windows programs are not signed; the stricter "require a valid signature" is the other value of the same constant. A client whose image path cannot be read is refused. **Breaking for code that uses `uffs-security` as a library:** `authenticode::verify_authenticode` is replaced by `signature_verdict`, `SignatureVerdict` and `SignaturePolicy`
+- security (Windows): the owner-only functions (`create_secure_dir`, `create_new_secure_file`, `set_file_permissions_owner_only`) write a protected access list with one entry, the user the process runs as. Entries inherited from the parent folder are gone from the directory and from what is already in it. They used to stay beside the new entry, so a file under a folder that others may read stayed readable to them. A failure is returned as an error: the fallback that set the hidden attribute and reported success is removed, `create_new_secure_file` deletes the file it has just created when it cannot protect it, and `set_file_permissions_owner_only` reports a missing path
+- security (Windows): the pipe name and the pipe's access list take the user from the process token alone. The extra lookup of the linked (elevated or filtered) token is removed: both tokens of one user carry the same user SID
+- client: the stale-PID-file checks ask the system directly instead of starting a program for each answer. Whether the pid is a running daemon was read from the output of `tasklist` on Windows and of `ps` on macOS; it now comes from the process state and the image path of the pid, on every platform. `uffs --daemon kill` and `uffs --daemon status` on Linux and macOS no longer take a pid that the system has given to another program for the daemon; with a PID file left over from a daemon that died, `kill` could send `SIGKILL` to that other program. A daemon whose program file was moved aside or unlinked while it runs still counts as the daemon
+- client (Windows): the signature of the daemon's image is checked in the process, with the function the Access Broker uses, instead of through a PowerShell child (`Get-AuthenticodeSignature`). That check runs on a connect whenever the path the daemon recorded differs from its resolved image path, as it does for a daemon started through a WinGet link, and cost a PowerShell start each time
+- cli (Windows): the resident commands find a running watchdog in the system's process list themselves instead of reading the output of `tasklist`
+- client: the files that carry a large answer from the daemon to the client (`shmem/search_<pid>_<seq>.bin` in the data folder) are created for their owner alone: mode `0600` on Linux and macOS, a protected access list with the one entry on Windows. They were created with the default access, so on Linux another local user could read them wherever the home folder lets that user in. At startup the daemon removes only the files whose writer is gone, where it removed every `.bin` file in the folder
+- security: `create_new_secure_file` returns the file open for reading and writing, so it can be filled through a memory map
+- mft: one implementation of the multi-sector fixup. `parse::apply_fixup` is `ntfs::apply_usa_fixup` behind the `FILE` magic check, and what a `false` leaves behind is defined: the buffer untouched when the update sequence array is unusable (fewer than two entries, outside the record, or reaching the end of the first sector), every sector end restored when a sector is torn. It used to stop at the first torn sector with the earlier ones restored and the later ones not. `apply_fixup` is `#[must_use]`; the three places that dropped its answer (the `$UpCase` read, the metafile record read and the `$MFT` extent read) now handle a damaged record. **Breaking for library users:** `fixup_file_record`, a second copy of `apply_fixup`, is removed
+- ci: no Dependabot pull request merges on its own any more. The `dependabot-auto-merge` workflow is removed: it queued every patch-level bump by itself, one full CI run each, and on the day v0.6.48 shipped it queued a bump of the publish action while that release's publish step was still to run. Bot pull requests are read and folded into the next release batch
+- ci: `taiki-e/install-action` 2.91.13 and `release-plz/action` 0.5.150 (Dependabot #656 with install-action 2.91.10, then the three patch releases since), both pins checked against the upstream tags
+- ci: every Linux job runs on the `ubuntu-26.04` runner image. Thirty-two jobs were pinned to `ubuntu-22.04`; the jobs on `ubuntu-latest` already ran on 26.04. The image brings gcc 15, Python 3.14, bash 5.3 and jq 1.8. The preview build no longer depends on `llvm-rc` being on the image: 26.04's `clang` only recommends the package that holds it, and the step installs `llvm` when the tool is missing
+- release: the static Linux build uses zig 0.17.1 and cargo-zigbuild 0.25.1 (were 0.14.1 and 0.22.3). zig goes into a Python environment of its own instead of the runner user's packages, which Ubuntu's Python refuses since 24.04 unless the image overrides it, and the `zig` launcher is a script with an interpreter line, so that cargo-zigbuild starts it directly. zig 0.16 could not assemble `psm` and `blake3`, which held the pin; 0.17.1 builds all 24 programs, and each answered `--version` on Ubuntu 26.04. `just install-dev-tools` installs the same zig
+- dev: `just toolchain-sync` builds the static Linux target (`x86_64-unknown-linux-musl`), which the release ships, next to the GNU target CI tests, before it accepts a newer nightly. It built the GNU target alone
+- tests: no CLI integration test goes on to a daemon. Four of them passed a line the CLI accepts and looked at what came back, which is the answer of whichever daemon runs on the machine; with an older one still running, one failed. What the CLI accepts is now pinned beside its check, and the `--` test uses a line the CLI refuses by itself
+- tests: the shmem tests write into a folder of their own. They wrote into the data folder of the user who ran them, and one of them swept every file there: other tests failed at random (three of four runs in a Linux container), and a daemon running on the same machine could lose a result file it was handing over
+- tests: the two tests that copy a program and start it wait out "text file busy" at the start and wait until the program says it is up before they move its file. Under `cargo test` on Linux the start failed in about one run in five; on macOS the system killed the freshly started program in about one run in sixty
+- supply-chain: every audit record in `supply-chain/audits.toml` names its auditor with the project's GitHub no-reply address, as the commits do
+
+### Removed
+
+- mft: **breaking for code that uses `uffs-mft` as a library.** The deprecated fragment parser and everything only it used are removed: `io::parse_record_to_fragment` (also exported as `io::parser::parse_record_to_fragment`), `index::MftIndexFragment`, `MftIndex::merge_fragments`, `IndexNameRef::remap_extension_id` and `FileRecord::has_base_data`. Nothing in the workspace called them; every read mode parses with `process_record` or `parse_record_full` and merges with `MftRecordMerger`. The removal follows the criteria recorded in #572: the planned consumer, `uffs-forensics`, never became part of the workspace. The code stays in the history at tag `v0.6.48`
+
+### Fixed
+
+- watchdog: `uffs-watchdog --version` prints the version, as every other UFFS program does, and any other argument is refused with a message that says what the program is for. It ignored its arguments: `uffs-watchdog --version` or `--help` started a second supervisor, which ran beside the first until someone ended it. `uffs-watchdog.exe` carries the icon, the version information and the manifest of the other programs
+- client (Linux): the lookup of the local time offset does not name the C type `time_t` any more. The `libc` crate marks that name deprecated on musl, so the static Linux release build compiled with two warnings
+
 ## [0.6.48] - 2026-12-29
 
 ### Changed
@@ -3015,7 +3052,8 @@ thin clients over a unified `uffsd` process.
 ### Fixed
 - Various MFT parsing edge cases
 
-[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.48...HEAD
+[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.49...HEAD
+[0.6.49]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.48...v0.6.49
 [0.6.48]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.47...v0.6.48
 [0.6.47]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.46...v0.6.47
 [0.6.46]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.45...v0.6.46

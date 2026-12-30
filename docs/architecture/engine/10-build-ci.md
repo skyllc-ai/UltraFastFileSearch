@@ -201,7 +201,6 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 | `index/tests_core.rs` | FileRecord creation, FRS lookup |
 | `index/tests_children.rs` | Parent-child relationships |
 | `index/tests_extensions.rs` | Extension record merging |
-| `index/tests_merge.rs` | Fragment merging correctness |
 | `index/tests_tree.rs` | Tree metrics computation |
 | `parse/tests.rs` | MFT record parsing from raw bytes |
 | `ntfs/tests.rs` | NTFS structure parsing, USA fixup |

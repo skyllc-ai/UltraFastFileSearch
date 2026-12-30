@@ -510,6 +510,25 @@ mod tests {
         assert_eq!(refusal(&["*", "--exclude", "*$RECYCLE.BIN*"]), None);
         assert_eq!(refusal(&["*.txt", "--quotes", "'"]), None);
         assert_eq!(refusal(&["--drive", "C", "--", "--odd-name"]), None);
+        assert_eq!(refusal(&["--", "--updat"]), None);
+    }
+
+    /// `--name-only` takes a name, a glob and a regex; what it refuses is a
+    /// path.  A backslash that is a regex escape is not a path separator.
+    #[test]
+    fn name_only_takes_every_pattern_that_is_not_a_path() {
+        assert_eq!(refusal(&["hallo", "--name-only"]), None);
+        assert_eq!(refusal(&["*.txt", "--name-only"]), None);
+        assert_eq!(refusal(&[r">.*\.(jpg|png)", "--name-only"]), None);
+        assert_eq!(
+            refusal(&["hallo", "--name-only", "--mft-file", "nonexistent.bin"]),
+            None
+        );
+
+        assert_eq!(
+            refusal(&[r"C:\Windows\*.dll", "--name-only"]).as_deref(),
+            Some("--name-only cannot be used with path patterns containing '\\' or '/'")
+        );
     }
 
     /// The values `cmd.exe` hands over with their single quotes are refused

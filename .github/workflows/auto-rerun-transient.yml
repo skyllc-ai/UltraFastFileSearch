@@ -104,7 +104,7 @@ concurrency:
 jobs:
   rerun:
     name: Inspect and rerun failed jobs if transient
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     # Skip on forks (their workflow_runs land in the base repo but
     # don't carry a `pull_requests[]` we can authorise) and skip on
     # already-retried runs.  The fork check is a belt-and-suspenders
@@ -296,7 +296,7 @@ jobs:
   # second `workflow_run` event with `conclusion == 'success'` never fires.
   cleanup-stale-notification:
     name: Close stale ci-failure issue after successful rerun
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: >-
       github.repository_owner == 'skyllc-ai' &&
       github.event.workflow_run.run_attempt >= 2 &&

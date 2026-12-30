@@ -88,6 +88,25 @@ use core::time::Duration;
 
 use supervise::{Action, RespawnLedger, decide};
 
+/// Refuse to start when the command line carries an argument.
+///
+/// The watchdog has no options: `uffs --daemon resident on` starts it
+/// with none, and `--version` is answered before this runs. It used to
+/// ignore whatever it was given, so `uffs-watchdog --help` (or
+/// `--version`) started a supervisor that then ran until it was
+/// stopped, beside the one already running.
+fn refuse_arguments(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    match args.next() {
+        None => Ok(()),
+        Some(arg) => anyhow::bail!(
+            "uffs-watchdog takes no arguments (got `{arg}`). It runs until it is stopped and \
+             restarts the resident UFFS services when they are gone; `uffs --daemon resident \
+             on` starts it and `resident off` stops it. `uffs-watchdog --version` prints the \
+             version."
+        ),
+    }
+}
+
 /// How often liveness is polled while anything is changing.
 ///
 /// Seconds-scale: a respawn that lands within a few seconds of a crash
@@ -147,6 +166,9 @@ struct Service {
     reason = "supervising is the whole job — the loop ends when the process is stopped"
 )]
 fn main() -> anyhow::Result<()> {
+    uffs_version::handle_version!("uffs-watchdog");
+    refuse_arguments(std::env::args().skip(1))?;
+
     let poll = std::env::var(POLL_ENV)
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())
@@ -383,7 +405,27 @@ fn stop_intent_path(kind: &str) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{running, stop_intent_path};
+    use super::{refuse_arguments, running, stop_intent_path};
+
+    /// Started the way `resident on` starts it, the watchdog runs.
+    #[test]
+    fn no_argument_is_accepted() {
+        refuse_arguments(core::iter::empty()).expect("started without arguments, it must run");
+    }
+
+    /// Any argument stops it before it supervises anything, and the
+    /// message names what it was given.
+    #[test]
+    fn an_argument_is_refused_by_name() {
+        for given in ["--help", "-h", "start", ""] {
+            let refusal = refuse_arguments(core::iter::once(given.to_owned()))
+                .expect_err("an argument must be refused");
+            assert!(
+                refusal.to_string().contains(&format!("(got `{given}`)")),
+                "the refusal for {given:?} reads: {refusal}"
+            );
+        }
+    }
 
     /// A `uffs --status --json` document shaped like the real one: a
     /// live gateway while the daemon is deliberately stopped.

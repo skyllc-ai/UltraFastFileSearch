@@ -21,17 +21,17 @@
 //! rights") in the DACL, we would silently grant pipe access to every
 //! local admin, not just the user.
 //!
-//! **Fix:** resolve the user SID via `TokenLinkedToken` — which returns the
-//! *unelevated* sibling token of a UAC-elevated process — and inject its
-//! user SID into the DACL explicitly:
+//! **Fix:** name the token's *user* (`TokenUser`), not its owner, in the
+//! DACL:
 //!
 //! ```text
 //! D:(A;;GA;;;<user-sid>)
 //! ```
 //!
-//! When `TokenLinkedToken` fails (e.g. the user is logged in as
-//! Administrator with no UAC split), we fall back to the current token's
-//! `TokenUser`.  In that case the owner and user are identical anyway.
+//! Elevation does not change the user of a token: the elevated and the
+//! filtered token of one UAC logon differ in groups, privileges and
+//! integrity level, and name the same user.  So the elevated daemon and the
+//! unelevated client compute the same SID, each from its own process token.
 //!
 //! # API surface
 //!
@@ -40,7 +40,7 @@
 //!   [`crate::pipe::PipeName::for_current_user`] computes the deterministic
 //!   per-user pipe path; [`crate::pipe::PipeName::parse`] validates an
 //!   arbitrary string.
-//! * `current_user_sid_string` — linked-or-current token user SID as a Win32
+//! * `current_user_sid_string` — the process token's user SID as a Win32
 //!   SDDL-compatible string (`"S-1-5-21-..."`).
 //! * [`crate::pipe::OwnerOnlySd`] — RAII wrapper for a `SECURITY_DESCRIPTOR`
 //!   granting `GENERIC_ALL` to a single user SID.  Pass
@@ -60,7 +60,7 @@ use windows::Win32::Security::Authorization::{
 };
 use windows::Win32::Security::{
     GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE,
-    TOKEN_LINKED_TOKEN, TOKEN_QUERY, TOKEN_USER, TokenLinkedToken, TokenUser,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, PWSTR};
@@ -217,39 +217,19 @@ impl fmt::Display for PipeName {
     }
 }
 
-/// Resolve the user SID of the interactive human user, as an SDDL string.
+/// The user SID of this process's token, as an SDDL string.
 ///
 /// Returns the SID in the canonical string form, e.g.
-/// `"S-1-5-21-3623811015-3361044348-30300820-1013"`.
-///
-/// Resolution order:
-/// 1. `TokenLinkedToken` on the current process token — this yields the
-///    *unelevated* sibling token when the process is UAC-elevated. Its
-///    `TokenUser` is the real human user.
-/// 2. If step 1 fails (no linked token, e.g. the user is a primary
-///    Administrator), fall back to the current process token's `TokenUser`.
+/// `"S-1-5-21-3623811015-3361044348-30300820-1013"`.  It is the same for an
+/// elevated and an unelevated process of one user.
 ///
 /// # Errors
 ///
-/// Returns [`std::io::Error`] if both resolution paths fail — typically only
-/// in very broken token scenarios.
+/// Returns [`std::io::Error`] if the process token cannot be opened or
+/// queried, or the SID cannot be converted to its string form.
 pub(crate) fn current_user_sid_string() -> io::Result<String> {
-    // Try the linked-token path first.
-    match linked_token_user_sid() {
-        Ok(sid) => Ok(sid),
-        Err(primary_err) => {
-            tracing::debug!(
-                error = %primary_err,
-                "TokenLinkedToken unavailable, falling back to current token user"
-            );
-            current_token_user_sid().map_err(|fallback_err| {
-                io::Error::other(format!(
-                    "failed to resolve user SID: linked-token: {primary_err}; \
-                     current-token fallback: {fallback_err}"
-                ))
-            })
-        }
-    }
+    let token = open_current_process_token()?;
+    token_user_sid_string(&token)
 }
 
 /// RAII wrapper around a `SECURITY_DESCRIPTOR` granting `GENERIC_ALL` to a
@@ -385,23 +365,6 @@ pub(crate) fn local_free_outcome(leftover: HLOCAL) -> io::Result<()> {
 
 // ── Internals ───────────────────────────────────────────────────────────
 
-/// Resolve the linked (unelevated) token's user SID.
-///
-/// Fails with `ERROR_NO_SUCH_LOGON_SESSION` or similar when the current
-/// token has no linked sibling (e.g. user logged in as a primary
-/// Administrator).
-fn linked_token_user_sid() -> io::Result<String> {
-    let proc_token = open_current_process_token()?;
-    let linked = query_linked_token(&proc_token)?;
-    token_user_sid_string(&linked)
-}
-
-/// Resolve the current process token's user SID (no linked-token lookup).
-fn current_token_user_sid() -> io::Result<String> {
-    let token = open_current_process_token()?;
-    token_user_sid_string(&token)
-}
-
 /// Take ownership of a token handle a Win32 call has just returned.
 ///
 /// A null handle is refused (`NotFound`), so the returned value always owns
@@ -443,41 +406,6 @@ pub(crate) fn open_current_process_token() -> io::Result<OwnedHandle> {
     #[expect(unsafe_code, reason = "adopt the token handle")]
     unsafe {
         own_handle(handle)
-    }
-}
-
-/// Call `GetTokenInformation(TokenLinkedToken)` and return the linked
-/// token handle.
-fn query_linked_token(token: &OwnedHandle) -> io::Result<OwnedHandle> {
-    let mut linked = TOKEN_LINKED_TOKEN {
-        LinkedToken: HANDLE::default(),
-    };
-    let mut returned_len = 0_u32;
-
-    // SAFETY: `GetTokenInformation` with `TokenLinkedToken` writes a
-    // `TOKEN_LINKED_TOKEN` struct (single HANDLE).  Out-pointer is valid.
-    #[expect(unsafe_code, reason = "Win32 token FFI")]
-    let result = unsafe {
-        GetTokenInformation(
-            HANDLE(token.as_raw_handle()),
-            TokenLinkedToken,
-            Some(core::ptr::from_mut(&mut linked).cast()),
-            u32::try_from(size_of::<TOKEN_LINKED_TOKEN>()).unwrap_or(0),
-            core::ptr::from_mut(&mut returned_len),
-        )
-    };
-    result.map_err(|win_err| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("TokenLinkedToken unavailable: {win_err}"),
-        )
-    })?;
-
-    // SAFETY: on success `LinkedToken` is a new handle that this process
-    // owns; a null one is refused by `own_handle`.
-    #[expect(unsafe_code, reason = "adopt the linked token handle")]
-    unsafe {
-        own_handle(linked.LinkedToken)
     }
 }
 

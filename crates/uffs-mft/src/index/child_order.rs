@@ -159,9 +159,8 @@ impl MftIndex {
     /// primary filename using case-insensitive comparison. The sorting uses an
     /// ASCII fast path for zero-allocation comparison when possible.
     ///
-    /// This should be called once after the index is fully built (after parsing
-    /// or after merging fragments) to provide natural sorted directory
-    /// listings.
+    /// This should be called once after the index is fully built (after
+    /// parsing) to provide natural sorted directory listings.
     ///
     /// # Performance
     ///

@@ -67,7 +67,7 @@ Phase 5: IOCP SLIDING WINDOW
        │
 Phase 6: INLINE PARSING
   For each 1KB record in completed buffer:
-    fixup_file_record() → parse_record_to_index() → MftIndex
+    apply_fixup() → parse_record_to_index() → MftIndex
 ```
 
 ---

@@ -133,7 +133,7 @@ jobs:
             rustflags: "-C target-cpu=apple-m1 -C link-arg=-Wl,-dead_strip"
             timeout: 45
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
+            os: ubuntu-26.04
             rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-Wl,--gc-sections"
             timeout: 60
 
@@ -145,7 +145,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Same recovery as `release.yml` — Polars + ring + LTO=fat
-          # exhausts ubuntu-22.04's default 14-GB free-budget.
+          # exhausts the Ubuntu runner's default 14-GB free-budget.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
           df -h /

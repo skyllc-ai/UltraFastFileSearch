@@ -378,28 +378,74 @@ mod tests {
         let target = dir.path().join(crate::orchestrate::exe_name("uffs-update"));
         std::fs::copy(std::env::current_exe().expect("self"), &target).expect("copy");
         write(&backup_path(&target), "OLD");
-        let mut running = std::process::Command::new(&target)
-            .args(["--exact", "apply::tests::stays_running_for_its_parent"])
+        let mut command = std::process::Command::new(&target);
+        command
+            .args([
+                "--exact",
+                "apply::tests::stays_running_for_its_parent",
+                "--nocapture",
+            ])
             .env(STAY_RUNNING, "1")
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .expect("run the image");
+            .stdout(std::process::Stdio::piped());
+        let mut running = spawn_once_the_image_is_free(&mut command);
+        // The image has to be one that runs: wait until the child says it
+        // has reached its body.  (macOS also kills a process whose image
+        // is renamed while the system is still starting it.)
+        let mut output = std::io::BufReader::new(running.stdout.take().expect("piped output"));
+        let mut line = String::new();
+        while line.trim_end() != STAYING {
+            line.clear();
+            let read = std::io::BufRead::read_line(&mut output, &mut line).expect("child output");
+            assert_ne!(read, 0, "the child ended before its body ran");
+        }
         let outcome = restore(&target);
+        let still_running = running.try_wait().expect("poll the child").is_none();
         drop(running.stdin.take()); // end of input: the child exits
         running.wait().expect("reap");
         outcome.expect("roll a running image back");
+        assert!(
+            still_running,
+            "the image was running when it was rolled back"
+        );
         assert_eq!(read(&target), "OLD");
         sweep_stale_backups(dir.path());
         assert!(!discard_path(&target).exists(), "reclaimed after its exit");
     }
 
+    /// Start `command`, trying again for as long as the system answers
+    /// "text file busy".
+    ///
+    /// The image was written a moment ago through a descriptor of this
+    /// process.  A test on another thread that starts a process of its own
+    /// at that moment forks, and the fork holds a copy of that descriptor
+    /// until it runs its program.  For that long the kernel refuses to run
+    /// a file that is open for writing (`ETXTBSY`).
+    fn spawn_once_the_image_is_free(command: &mut std::process::Command) -> std::process::Child {
+        let deadline = std::time::Instant::now() + core::time::Duration::from_secs(30);
+        loop {
+            match command.spawn() {
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(core::time::Duration::from_millis(5));
+                }
+                started => return started.expect("run the image"),
+            }
+        }
+    }
+
     /// Set for the child process of [`a_running_image_can_be_rolled_back`].
     const STAY_RUNNING: &str = "UFFS_UPDATE_TEST_STAY_RUNNING";
+
+    /// The line the child prints when it runs its body.
+    const STAYING: &str = "the child stays until its input ends";
 
     #[test]
     fn stays_running_for_its_parent() {
         if std::env::var_os(STAY_RUNNING).is_some() {
+            println!("{STAYING}");
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).expect("stdin");
         }

@@ -282,9 +282,9 @@ check-cross:
 #
 # Catches missing imports, wrong types, and dead code in Windows-only blocks
 # that `cargo check` on macOS silently skips — including `#[cfg(windows)]`
-# tests, benches, and `std::os::windows::*` usage.  CI today only runs on
-# Linux (`ubuntu-22.04`), so this recipe is the ONLY pre-PR gate that
-# exercises Windows-specific code.
+# tests, benches, and `std::os::windows::*` usage.  The pull-request CI
+# lints and tests the same code natively (`windows-lint` on
+# `windows-latest`); this recipe finds those errors before the push.
 #
 # Uses `--all-targets --all-features` so tests and benches are checked
 # alongside libs and bins (this is how the Windows-only bench / test bugs

@@ -170,6 +170,11 @@ lines ~298-310): `OpenOptions::new().read(true).write(true).create_new(true)
 
 ### WI-2.1 — Add shared secure-create helpers in `uffs-security::fs`
 
+> **Since v0.6.49** the Windows branch differs from the plan below: the access
+> list is protected (inherited entries are removed), a failure to set it is
+> returned as an error and the file just created is deleted, and the
+> hidden-attribute fallback (`win_set_hidden`) is gone.
+
 **Goal:** one place that creates a file **born** with owner-only perms and that
 **refuses to follow or reuse** an existing path (kills symlink pre-planting).
 
@@ -889,7 +894,8 @@ deterministic (seeded) and runs in CI.
   (`io::parser::tests::malformed_records_do_not_panic`) feeds 8 crafted records —
   each passing the FILE-record header gate so the attribute loop runs — through
   **all three live parser entry points** (`parse_record_to_index`,
-  `process_record`, and the deprecated `parse_record_to_fragment`). The cases
+  `process_record`, and the deprecated `parse_record_to_fragment`; the third
+  was removed in v0.6.49 and the test now covers the other two). The cases
   target every edge WI-5.2 converted: first-attribute-offset past EOF, attribute
   length overrunning the record, `name_length * 2` overflow, non-resident size
   fields past EOF, reparse value-offset past EOF, zero-length attribute (loop

@@ -120,8 +120,7 @@ impl MftIndex {
 
     /// Recompute stats from the current index data.
     ///
-    /// This is useful after deserializing an index from disk,
-    /// or after merging fragments.
+    /// This is useful after deserializing an index from disk.
     pub(crate) fn recompute_stats(&mut self) {
         /// System metafiles are FRS 0-15 (except root at FRS 5)
         const SYSTEM_METAFILE_MAX_FRS: u64 = 15;

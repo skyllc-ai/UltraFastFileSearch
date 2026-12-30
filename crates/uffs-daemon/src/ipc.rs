@@ -472,8 +472,8 @@ fn spawn_unix_connection(
 /// overhead per client invocation).
 ///
 /// The daemon is typically elevated (MFT read requires admin).  The pipe
-/// DACL grants `GENERIC_ALL` to the *unelevated* user SID (resolved via
-/// `TokenLinkedToken` — see `uffs_security::pipe`) so that the client CLI
+/// DACL grants `GENERIC_ALL` to the user of the daemon's token (the same
+/// SID elevated or not — see `uffs_security::pipe`) so that the client CLI
 /// running as the regular user can connect, while other local admins
 /// cannot.
 ///

@@ -19,6 +19,18 @@ fn create_new_secure_file_is_0600() {
 }
 
 #[test]
+fn create_new_secure_file_is_open_for_reading_and_writing() {
+    use std::io::{Read as _, Seek as _, Write as _};
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = create_new_secure_file(&dir.path().join("secret.bin")).unwrap();
+    file.write_all(b"written").unwrap();
+    file.rewind().unwrap();
+    let mut back = [0_u8; 7];
+    file.read_exact(&mut back).unwrap();
+    assert_eq!(&back, b"written", "the handle that wrote the file reads it");
+}
+
+#[test]
 fn create_new_secure_file_rejects_existing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("exists.bin");

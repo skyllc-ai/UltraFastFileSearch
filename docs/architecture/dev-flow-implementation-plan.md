@@ -1953,7 +1953,7 @@ Audit each existing workflow against §2.8 policy:
       resolves to.  Other §2.8 properties already conformant
       (contents:read + pull-requests:read, actor-gated to Dependabot
       only, `timeout-minutes: 3`, full-SHA action pins).
-- [x] `dependabot-auto-merge.yml` — already conformant; verified
+- [x] `dependabot-auto-merge.yml` (removed 2026-12-29, v0.6.49) — already conformant; verified
       (1) PR trigger but actor-gated so `merge_group:` wouldn't fire
       anyway, (2) minimum-privilege `contents: write,
       pull-requests: write` for `gh pr merge --auto`, (3)

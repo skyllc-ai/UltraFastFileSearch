@@ -3,9 +3,10 @@
 
 //! Tests for the Authenticode check.
 //!
-//! The verdict tests run the real `WinVerifyTrust` against three kinds of
-//! image: this test binary (unsigned), a Windows system binary that carries
-//! an embedded signature, and a copy of that binary with one byte changed.
+//! The verdict tests run the real `WinVerifyTrust` against this test binary
+//! (unsigned), a Windows system binary that carries an embedded signature,
+//! a copy of that binary with one byte changed, a text file and a path
+//! with no file behind it.
 //! The signed binary is *found*, not assumed: most files in `System32` are
 //! signed through a catalog only, so each candidate is checked for a
 //! non-empty PE certificate table before it is used.
@@ -140,9 +141,61 @@ fn require_silent_request() {
     );
 }
 
-/// `path` as the `&str` the API takes.
-fn as_str(path: &Path) -> &str {
-    path.to_str().expect("test paths are UTF-8")
+/// A fresh verdict for `path`, past the cache.
+fn fresh_verdict(path: &Path) -> SignatureVerdict {
+    SignatureVerdict::from_status(trust_status(path.as_os_str()))
+}
+
+#[test]
+fn verdict_names_the_three_known_statuses_and_keeps_every_other() {
+    use windows::Win32::Foundation::{
+        CERT_E_UNTRUSTEDROOT, S_OK, TRUST_E_BAD_DIGEST, TRUST_E_NOSIGNATURE,
+    };
+
+    assert_eq!(
+        SignatureVerdict::from_status(S_OK.0),
+        SignatureVerdict::Valid
+    );
+    assert_eq!(
+        SignatureVerdict::from_status(TRUST_E_NOSIGNATURE.0),
+        SignatureVerdict::Unsigned
+    );
+    assert_eq!(
+        SignatureVerdict::from_status(TRUST_E_BAD_DIGEST.0),
+        SignatureVerdict::Tampered
+    );
+    assert_eq!(
+        SignatureVerdict::from_status(CERT_E_UNTRUSTEDROOT.0),
+        SignatureVerdict::NotTrusted(CERT_E_UNTRUSTEDROOT.0)
+    );
+}
+
+#[test]
+fn each_policy_accepts_exactly_its_verdicts() {
+    let other = SignatureVerdict::NotTrusted(-1);
+    let lenient = SignaturePolicy::RejectTampered;
+    assert!(SignatureVerdict::Valid.satisfies(lenient));
+    assert!(SignatureVerdict::Unsigned.satisfies(lenient));
+    assert!(other.satisfies(lenient));
+    assert!(!SignatureVerdict::Tampered.satisfies(lenient));
+
+    let strict = SignaturePolicy::RequireValid;
+    assert!(SignatureVerdict::Valid.satisfies(strict));
+    assert!(!SignatureVerdict::Unsigned.satisfies(strict));
+    assert!(!other.satisfies(strict));
+    assert!(!SignatureVerdict::Tampered.satisfies(strict));
+}
+
+#[test]
+fn verdict_reads_as_a_word_and_shows_an_unknown_status_in_hex() {
+    assert_eq!(SignatureVerdict::Valid.to_string(), "valid");
+    assert_eq!(SignatureVerdict::Unsigned.to_string(), "unsigned");
+    assert_eq!(SignatureVerdict::Tampered.to_string(), "tampered");
+    // CERT_E_UNTRUSTEDROOT
+    assert_eq!(
+        SignatureVerdict::NotTrusted(0x800B_0109_u32.cast_signed()).to_string(),
+        "not trusted (0x800B0109)"
+    );
 }
 
 #[test]
@@ -225,45 +278,69 @@ fn trust_request_is_silent_offline_and_about_the_file() {
 }
 
 #[test]
-fn unsigned_image_is_accepted() {
-    // This test binary is an unsigned PE image: the "unsigned dev build"
-    // the policy deliberately lets through.
+fn unsigned_image_is_unsigned() {
+    // This test binary is an unsigned PE image: what every released binary
+    // is today.
     let exe = std::env::current_exe().expect("test binary path");
     assert!(!has_embedded_signature(&exe), "the test binary is unsigned");
     require_silent_request();
 
-    assert!(win_verify_trust(as_str(&exe)));
-    assert!(verify_authenticode(as_str(&exe)));
+    assert_eq!(fresh_verdict(&exe), SignatureVerdict::Unsigned);
+    assert_eq!(
+        signature_verdict(exe.as_os_str()),
+        SignatureVerdict::Unsigned
+    );
 }
 
 #[test]
-fn file_that_is_not_an_image_is_accepted() {
+fn file_that_is_not_an_image_and_a_missing_file_are_not_trusted() {
+    use windows::Win32::Foundation::{CRYPT_E_FILE_ERROR, TRUST_E_SUBJECT_FORM_UNKNOWN};
+
     require_silent_request();
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("notes.txt");
-    std::fs::write(&path, b"plain text, no signature").expect("write");
+    let text = dir.path().join("notes.txt");
+    std::fs::write(&text, b"plain text, no signature").expect("write");
+    let absent = dir.path().join("absent.exe");
 
-    assert!(win_verify_trust(as_str(&path)));
+    // Neither reads as "unsigned": that word is kept for an image that
+    // was looked at and carries no signature.
+    assert_eq!(
+        fresh_verdict(&text),
+        SignatureVerdict::NotTrusted(TRUST_E_SUBJECT_FORM_UNKNOWN.0),
+        "a file that is no image"
+    );
+    assert_eq!(
+        fresh_verdict(&absent),
+        SignatureVerdict::NotTrusted(CRYPT_E_FILE_ERROR.0),
+        "a file that cannot be read"
+    );
 }
 
 #[test]
-fn signed_image_is_accepted_and_a_tampered_copy_is_rejected() {
+fn signed_image_is_valid_and_a_tampered_copy_is_tampered() {
     require_silent_request();
     let dir = tempfile::tempdir().expect("tempdir");
     let pristine = signed_copy(dir.path(), "pristine.bin");
     let tampered = signed_copy(dir.path(), "tampered.bin");
     tamper(&tampered);
 
-    assert!(win_verify_trust(as_str(&pristine)), "valid signature");
-    assert!(
-        !win_verify_trust(as_str(&tampered)),
+    assert_eq!(fresh_verdict(&pristine), SignatureVerdict::Valid);
+    assert_eq!(
+        fresh_verdict(&tampered),
+        SignatureVerdict::Tampered,
         "the digest no longer matches the signature"
     );
-    assert!(verify_authenticode(as_str(&pristine)));
-    assert!(!verify_authenticode(as_str(&tampered)));
-    // Asking again gives the same answers.
-    assert!(verify_authenticode(as_str(&pristine)));
-    assert!(!verify_authenticode(as_str(&tampered)));
+    // Through the cache, twice: the same answers.
+    for _ in 0_u8..2_u8 {
+        assert_eq!(
+            signature_verdict(pristine.as_os_str()),
+            SignatureVerdict::Valid
+        );
+        assert_eq!(
+            signature_verdict(tampered.as_os_str()),
+            SignatureVerdict::Tampered
+        );
+    }
 }
 
 #[test]
@@ -274,7 +351,11 @@ fn replaced_image_is_verified_again() {
     let first_mtime = std::fs::metadata(&image)
         .and_then(|meta| meta.modified())
         .expect("mtime");
-    assert!(verify_authenticode(as_str(&image)), "trusted at first");
+    assert_eq!(
+        signature_verdict(image.as_os_str()),
+        SignatureVerdict::Valid,
+        "valid at first"
+    );
 
     // Replace the image at the same path. Its mtime is moved forward by
     // hand so the test does not depend on the clock's resolution.
@@ -288,8 +369,9 @@ fn replaced_image_is_verified_again() {
         .expect("set mtime");
     drop(replaced);
 
-    assert!(
-        !verify_authenticode(as_str(&image)),
+    assert_eq!(
+        signature_verdict(image.as_os_str()),
+        SignatureVerdict::Tampered,
         "the old verdict does not carry over to the replaced image"
     );
 }
@@ -297,34 +379,33 @@ fn replaced_image_is_verified_again() {
 #[test]
 fn cache_answers_only_for_the_stored_path_and_mtime() {
     // Keys no real image has, so this test owns its entries.
-    let key = "authenticode::tests::cache-entry";
+    let key = OsStr::new("authenticode::tests::cache-entry");
     let stored_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000));
     let later = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_001));
 
     assert_eq!(
-        cached_authenticode("authenticode::tests::never-stored", stored_at),
+        cached_verdict(OsStr::new("authenticode::tests::never-stored"), stored_at),
         None
     );
 
-    store_authenticode(key, stored_at, true);
-    assert_eq!(cached_authenticode(key, stored_at), Some(true));
-    assert_eq!(cached_authenticode(key, later), None, "different mtime");
-    assert_eq!(cached_authenticode(key, None), None, "unknown mtime");
-
-    store_authenticode(key, later, false);
-    assert_eq!(cached_authenticode(key, later), Some(false));
+    store_verdict(key, stored_at, SignatureVerdict::Valid);
     assert_eq!(
-        cached_authenticode(key, stored_at),
-        None,
-        "entry was replaced"
+        cached_verdict(key, stored_at),
+        Some(SignatureVerdict::Valid)
     );
+    assert_eq!(cached_verdict(key, later), None, "different mtime");
+    assert_eq!(cached_verdict(key, None), None, "unknown mtime");
+
+    store_verdict(key, later, SignatureVerdict::Tampered);
+    assert_eq!(cached_verdict(key, later), Some(SignatureVerdict::Tampered));
+    assert_eq!(cached_verdict(key, stored_at), None, "entry was replaced");
 }
 
 #[test]
 fn verdict_is_served_from_the_cache_for_an_unchanged_image() {
     // A verdict stored for the image's current mtime is what comes back:
-    // the stored value here is the opposite of what a fresh verification of
-    // this (unsigned, acceptable) file would say.
+    // the stored value here is one a fresh verification of this text file
+    // cannot give.
     require_silent_request();
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("cached.txt");
@@ -334,7 +415,33 @@ fn verdict_is_served_from_the_cache_for_an_unchanged_image() {
         .ok();
     assert!(mtime.is_some(), "the file has an mtime");
 
-    store_authenticode(as_str(&path), mtime, false);
+    store_verdict(path.as_os_str(), mtime, SignatureVerdict::Tampered);
 
-    assert!(!verify_authenticode(as_str(&path)), "served from the cache");
+    assert_eq!(
+        signature_verdict(path.as_os_str()),
+        SignatureVerdict::Tampered,
+        "served from the cache"
+    );
+}
+
+#[test]
+fn path_that_is_not_unicode_is_verified_as_it_is() {
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+
+    // A lone surrogate: a legal NTFS file name that no `String` can hold.
+    require_silent_request();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut wide: Vec<u16> = dir.path().as_os_str().encode_wide().collect();
+    wide.extend("\\image-".encode_utf16());
+    wide.push(0xD800);
+    wide.extend(".bin".encode_utf16());
+    let path = PathBuf::from(OsString::from_wide(&wide));
+    assert!(path.to_str().is_none(), "the path is not valid Unicode");
+    std::fs::copy(embedded_signed_system_binary(), &path).expect("copy signed binary");
+
+    assert_eq!(
+        signature_verdict(path.as_os_str()),
+        SignatureVerdict::Valid,
+        "the signed file at exactly this path was verified"
+    );
 }

@@ -212,7 +212,7 @@ impl DriveType {
 │                      ▼                                         │
 │  Merge Thread:                                                 │
 │  ┌──────────────────────────────────────────────────────┐     │
-│  │ Collect MftIndexFragments → merge_fragments()         │     │
+│  │ Collect ParseResults → MftRecordMerger::merge()       │     │
 │  └──────────────────────────────────────────────────────┘     │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -226,10 +226,14 @@ rayon::ThreadPoolBuilder::new()
     .build_global()
     .ok();
 
-// Usage in parallel reader:
-chunks.par_iter()
-    .map(|chunk| parse_chunk_to_fragment(chunk))
-    .collect::<Vec<MftIndexFragment>>()
+// Usage in the parallel reader: every chunk is parsed with
+// `parse_record_full`, then one `MftRecordMerger` folds extension
+// records into their base records.
+let mut merger = MftRecordMerger::with_capacity(estimated_records);
+for result in results {
+    merger.add_result(result);
+}
+let records = merger.merge();
 ```
 
 ---

@@ -3,67 +3,144 @@
 
 //! In-process Authenticode (`WinVerifyTrust`) signature verification.
 //!
-//! The single shared implementation used by both the Access Broker
-//! (verifying its client image) and the self-updater (verifying a
-//! downloaded binary before it is allowed to replace anything).
+//! The one place that calls `WinVerifyTrust`.  The Access Broker uses it to
+//! look at the image of a client before it hands that client a volume
+//! handle.
 //!
-//! Consolidated here so the one piece of `WinVerifyTrust` FFI lives in a
-//! single audited place rather than drifting across crates. Includes a
-//! per-`(exe_path, mtime)` result cache so repeated checks of the same
-//! image verify once; a replaced binary (different mtime) is a cache
-//! **miss** and is re-verified.  The key is the path and the modification
-//! time, not the content: an image put at the same path with the same
-//! modification time gets the cached verdict.  Setting that time takes the
-//! same write access to the file as replacing it.
+//! [`signature_verdict`] says what the trust provider found:
+//! [`SignatureVerdict::Valid`], [`SignatureVerdict::Unsigned`],
+//! [`SignatureVerdict::Tampered`] or [`SignatureVerdict::NotTrusted`].  What
+//! a caller accepts is its own decision, named by a [`SignaturePolicy`].
+//!
+//! The verdict is cached per `(image path, modification time)`, so repeated
+//! checks of one image verify once and a replaced image (different
+//! modification time) is verified again.  The key is the path and the
+//! modification time, not the content: an image put at the same path with
+//! the same modification time gets the cached verdict.  Setting that time
+//! takes the same write access to the file as replacing it.
 
 #![cfg(windows)]
 
-/// Map of `exe_path` → (image mtime, verdict) backing [`AUTHENTICODE_CACHE`].
-type AuthenticodeCache = std::collections::HashMap<String, (Option<std::time::SystemTime>, bool)>;
+use core::fmt;
+use std::ffi::{OsStr, OsString};
+use std::time::SystemTime;
 
-/// Per-`exe_path` cache of verification results, invalidated by image mtime.
+/// What `WinVerifyTrust` found about the embedded signature of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureVerdict {
+    /// The image carries a signature that matches its content and chains to
+    /// a root this machine trusts.
+    Valid,
+    /// The image carries no signature (`TRUST_E_NOSIGNATURE`).
+    Unsigned,
+    /// The image carries a signature and was changed after it was signed
+    /// (`TRUST_E_BAD_DIGEST`).
+    Tampered,
+    /// Every other answer, with the status `WinVerifyTrust` returned: a
+    /// signer this machine does not trust, an expired certificate, a file
+    /// that is no image or cannot be read.
+    NotTrusted(i32),
+}
+
+impl SignatureVerdict {
+    /// Name the verdict for a `WinVerifyTrust` return value.
+    #[must_use]
+    pub const fn from_status(status: i32) -> Self {
+        use windows::Win32::Foundation::{S_OK, TRUST_E_BAD_DIGEST, TRUST_E_NOSIGNATURE};
+
+        if status == S_OK.0 {
+            Self::Valid
+        } else if status == TRUST_E_NOSIGNATURE.0 {
+            Self::Unsigned
+        } else if status == TRUST_E_BAD_DIGEST.0 {
+            Self::Tampered
+        } else {
+            Self::NotTrusted(status)
+        }
+    }
+
+    /// Whether an image with this verdict is acceptable under `policy`.
+    #[must_use]
+    pub const fn satisfies(self, policy: SignaturePolicy) -> bool {
+        match policy {
+            SignaturePolicy::RejectTampered => !matches!(self, Self::Tampered),
+            SignaturePolicy::RequireValid => matches!(self, Self::Valid),
+        }
+    }
+}
+
+impl fmt::Display for SignatureVerdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Valid => f.write_str("valid"),
+            Self::Unsigned => f.write_str("unsigned"),
+            Self::Tampered => f.write_str("tampered"),
+            Self::NotTrusted(status) => write!(f, "not trusted ({status:#010X})"),
+        }
+    }
+}
+
+/// Which verdicts a caller accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignaturePolicy {
+    /// Accept every image except a [`SignatureVerdict::Tampered`] one.
+    ///
+    /// An image without a signature passes, and so does one whose signer is
+    /// not trusted.  This policy therefore stops only the change of a signed
+    /// image; for an image that was never signed it stops nothing.  It is
+    /// the policy for as long as the released binaries are unsigned.
+    RejectTampered,
+    /// Accept only a [`SignatureVerdict::Valid`] image.
+    ///
+    /// Usable once the released binaries are signed: it rejects the
+    /// unsigned ones.
+    RequireValid,
+}
+
+/// Map of image path → (image modification time, verdict) backing
+/// [`AUTHENTICODE_CACHE`].
+type AuthenticodeCache =
+    std::collections::HashMap<OsString, (Option<SystemTime>, SignatureVerdict)>;
+
+/// Per-image cache of verdicts, invalidated by the image's modification
+/// time.
 static AUTHENTICODE_CACHE: std::sync::OnceLock<std::sync::Mutex<AuthenticodeCache>> =
     std::sync::OnceLock::new();
 
-/// Verify the Authenticode signature of the executable at `exe_path`.
+/// Verify the embedded Authenticode signature of the image at `image`.
 ///
-/// In-process `WinVerifyTrust`. The result is cached per `(exe_path,
-/// mtime)` so repeated checks of the same image verify only once.
-///
-/// **Policy:** reject only a **tampered** image (`TRUST_E_BAD_DIGEST` /
-/// hash mismatch); accept `Valid`, `NotSigned` (unsigned dev builds),
-/// and any other non-tamper state. Callers that require a *valid*
-/// signature (not merely "untampered") must layer that on top — this
-/// primitive matches the broker's long-standing "reject only tamper"
-/// contract so the unsigned dev daemon still passes.
+/// In-process `WinVerifyTrust`, without any dialog and without network
+/// access.  The path is passed to Windows as it is, so the file that is
+/// verified is the file the path names, also when the path is not valid
+/// Unicode.  The verdict is cached per `(image, modification time)`.
 #[must_use]
-pub fn verify_authenticode(exe_path: &str) -> bool {
-    let mtime = std::fs::metadata(exe_path)
+pub fn signature_verdict(image: &OsStr) -> SignatureVerdict {
+    let mtime = std::fs::metadata(image)
         .and_then(|meta| meta.modified())
         .ok();
-    if let Some(cached) = cached_authenticode(exe_path, mtime) {
+    if let Some(cached) = cached_verdict(image, mtime) {
         return cached;
     }
-    let trusted = win_verify_trust(exe_path);
-    store_authenticode(exe_path, mtime, trusted);
-    trusted
+    let verdict = SignatureVerdict::from_status(trust_status(image));
+    store_verdict(image, mtime, verdict);
+    verdict
 }
 
-/// Read a cached verification for `exe_path`, valid only while the stored
-/// mtime still matches the image's current mtime.
-fn cached_authenticode(exe_path: &str, mtime: Option<std::time::SystemTime>) -> Option<bool> {
+/// Read a cached verdict for `image`, valid only while the stored
+/// modification time still matches the image's current one.
+fn cached_verdict(image: &OsStr, mtime: Option<SystemTime>) -> Option<SignatureVerdict> {
     let cache = AUTHENTICODE_CACHE.get()?;
     // Copy the entry out and release the lock before comparing.
-    let (stored_mtime, result) = cache.lock().ok()?.get(exe_path).copied()?;
-    (stored_mtime == mtime).then_some(result)
+    let (stored_mtime, verdict) = cache.lock().ok()?.get(image).copied()?;
+    (stored_mtime == mtime).then_some(verdict)
 }
 
-/// Store a verification result for `exe_path` keyed by its current mtime.
-fn store_authenticode(exe_path: &str, mtime: Option<std::time::SystemTime>, result: bool) {
+/// Store a verdict for `image` under its current modification time.
+fn store_verdict(image: &OsStr, mtime: Option<SystemTime>, verdict: SignatureVerdict) {
     let cache =
         AUTHENTICODE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(exe_path.to_owned(), (mtime, result));
+        guard.insert(image.to_owned(), (mtime, verdict));
     }
 }
 
@@ -118,15 +195,17 @@ fn trust_request(
     }
 }
 
-/// In-process Authenticode verification of `exe_path` via `WinVerifyTrust`.
+/// The status `WinVerifyTrust` returns for the image at `image`.
 #[expect(unsafe_code, reason = "FFI: WinVerifyTrust signature verification")]
-fn win_verify_trust(exe_path: &str) -> bool {
-    use windows::Win32::Foundation::{HWND, TRUST_E_BAD_DIGEST};
+fn trust_status(image: &OsStr) -> i32 {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::Security::WinTrust::{
         WINTRUST_ACTION_GENERIC_VERIFY_V2, WTD_STATEACTION_CLOSE, WinVerifyTrust,
     };
 
-    let wide: Vec<u16> = exe_path.encode_utf16().chain(core::iter::once(0)).collect();
+    let wide: Vec<u16> = image.encode_wide().chain(core::iter::once(0)).collect();
     let mut file_info = trust_file_info(&wide);
     let mut data = trust_request(&mut file_info);
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
@@ -156,9 +235,14 @@ fn win_verify_trust(exe_path: &str) -> bool {
     };
     // The verdict is `status`; the CLOSE call only releases state. Its own
     // status is recorded, not acted on: there is nothing left to release.
-    tracing::trace!(exe_path, status, close_status, "WinVerifyTrust");
+    tracing::trace!(
+        image = %std::path::Path::new(image).display(),
+        status,
+        close_status,
+        "WinVerifyTrust"
+    );
 
-    status != TRUST_E_BAD_DIGEST.0
+    status
 }
 
 #[cfg(test)]

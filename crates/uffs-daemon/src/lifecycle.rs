@@ -620,54 +620,10 @@ impl LifecycleManager {
 
     // ── Private helpers ───────────────────────────────────────────────
 
-    /// Check if a process with the given PID is alive (Unix).
-    #[cfg(unix)]
-    #[expect(
-        clippy::single_call_fn,
-        reason = "platform-specific helper — clarity over inlining"
-    )]
-    fn is_process_alive(pid: u32) -> bool {
-        // pid_t is i32; PIDs above i32::MAX are invalid on POSIX.
-        let Ok(target_pid) = libc::pid_t::try_from(pid) else {
-            return false;
-        };
-        #[expect(
-            unsafe_code,
-            reason = "kill(pid, 0) is a standard POSIX liveness check"
-        )]
-        // SAFETY: `kill(pid, 0)` is a standard POSIX liveness check — it
-        // sends no signal, just tests whether the process exists.
-        let alive = unsafe { libc::kill(target_pid, 0_i32) == 0_i32 };
-        alive
-    }
-
-    /// Check if a process with the given PID is alive (Windows).
-    #[cfg(windows)]
-    fn is_process_alive(pid: u32) -> bool {
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
-        #[expect(unsafe_code, reason = "OpenProcess requires unsafe FFI")]
-        // SAFETY: `OpenProcess` is a well-defined Win32 API; we only pass
-        // a static access mask plus the caller-provided pid and inherit
-        // its raw handle out.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
-
-        handle.is_ok_and(|proc_handle| {
-            #[expect(
-                unsafe_code,
-                reason = "CloseHandle balances the OpenProcess call above"
-            )]
-            // SAFETY: `proc_handle` was just returned by `OpenProcess` and
-            // is not aliased anywhere else, so closing it now is sound.
-            let _close = unsafe { CloseHandle(proc_handle) };
-            true
-        })
-    }
-
     /// Whether `pid` is a live process that is genuinely a `uffsd` daemon.
     ///
-    /// Layers an identity check over the bare [`Self::is_process_alive`] probe:
+    /// Layers an identity check over the bare
+    /// [`uffs_security::process::process_state`] probe:
     /// resolve the live process's image path and confirm it names a `uffsd`
     /// binary. This is what keeps a recycled PID — a stale PID file now
     /// pointing at an unrelated live process — from masquerading as the
@@ -685,7 +641,9 @@ impl LifecycleManager {
         reason = "identity-liveness helper — clarity over inlining into check_stale_pid_at"
     )]
     fn is_daemon_process_alive(pid: u32) -> bool {
-        if !Self::is_process_alive(pid) {
+        // A pid this process may not look at is not an earlier instance of
+        // this daemon: that one runs as the same user.
+        if !uffs_security::process::process_state(pid).is_running() {
             return false;
         }
         let image = Self::process_image_path(pid);

@@ -430,9 +430,8 @@ fn verify_coordinator_identity(coordinator_exe_path: Option<&std::ffi::OsStr>) -
     if !is_uffs_content_image(exe_path) {
         return false;
     }
-    exe_path
-        .to_str()
-        .is_some_and(uffs_security::authenticode::verify_authenticode)
+    uffs_security::authenticode::signature_verdict(exe_path)
+        .satisfies(super::client_identity::CLIENT_SIGNATURE_POLICY)
 }
 
 /// Verify the named reader process is a legitimate `uffs-content-reader`
@@ -444,9 +443,8 @@ fn verify_reader_identity(reader_exe_path: Option<&std::ffi::OsStr>) -> bool {
     if !is_uffs_content_reader_image(exe_path) {
         return false;
     }
-    exe_path
-        .to_str()
-        .is_some_and(uffs_security::authenticode::verify_authenticode)
+    uffs_security::authenticode::signature_verdict(exe_path)
+        .satisfies(super::client_identity::CLIENT_SIGNATURE_POLICY)
 }
 
 /// Read a `u32`-LE-length-prefixed message from the pipe, bounded by

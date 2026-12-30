@@ -745,6 +745,7 @@ cargo-vet/uffs-manifest-audit cost unless the boilerplate proves error-prone):
 **Priority: MEDIUM · Effort: M.**
 
 #### Why
+*(State before this item; for what was built see "As built" below.)*
 `verify_authenticode` shells out to **PowerShell**
 (`Get-AuthenticodeSignature`) **per request** — hundreds of ms each, plus a
 hard dependency on PowerShell being present/on PATH. The daemon requests handles
@@ -804,6 +805,18 @@ that process's later drive requests. Lifetime = client process lifetime. Do
   dependency).
 - Multi-drive warm-up: one verify per client process, not per drive (visible as a
   single verify in the broker debug log).
+
+#### As built (v0.6.49)
+The check lives in `uffs_security::authenticode`. `signature_verdict(image)`
+returns a `SignatureVerdict` (`Valid`, `Unsigned`, `Tampered`, or
+`NotTrusted(status)` with the `WinVerifyTrust` status), cached per image path and
+modification time. The Broker compares it with one constant,
+`CLIENT_SIGNATURE_POLICY` in `crates/uffs-broker/src/broker.rs`:
+`SignaturePolicy::RejectTampered` today, which is the acceptance above, and
+`SignaturePolicy::RequireValid` once the published Windows programs are signed.
+Until then the check stops a signed program that was changed afterwards and
+nothing else: an unsigned program passes it, so the client's identity rests on
+the image name alone. Every audit line carries the verdict as `signature=`.
 
 #### Tests
 - **Core (host unit):** the HRESULT→decision mapping as a pure function

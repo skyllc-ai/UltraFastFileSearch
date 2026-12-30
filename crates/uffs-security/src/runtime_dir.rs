@@ -27,7 +27,9 @@
 //! |-----------------|---------------------------------|----------------------------------------|
 //! | Owner-only file | `O_CREAT \| 0o600`              | inherits parent DACL + `FILE_SHARE_NONE` |
 //! | Auto-unlink     | manual / orphan sweep           | `FILE_FLAG_DELETE_ON_CLOSE`            |
-//! | Liveness probe  | `kill(pid, 0)`                  | `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` |
+//!
+//! Whether the process behind a `<pid>/` directory still runs is asked of
+//! [`crate::process::process_state`] on both platforms.
 //!
 //! The unsafe `memmap2::Mmap::map(&File)` call is the *only* way to map
 //! a file-backed read-only view.  It lives here behind
@@ -108,7 +110,7 @@ impl RuntimeFile {
 /// Implementors:
 ///
 /// * `UnixRuntimeDir` (default on Mac + Linux): `OpenOptions` + `0o600` mode +
-///   parent dir at `0o700`.  Orphan sweep via `kill(pid, 0)`.
+///   parent dir at `0o700`.
 /// * `WindowsRuntimeDir` (default on Windows): `CreateFileW` with
 ///   `FILE_FLAG_DELETE_ON_CLOSE` + `FILE_SHARE_NONE` + DACL inherited from a
 ///   `create_secure_dir`-created parent.  Orphan sweep via
@@ -270,9 +272,9 @@ fn parse_pid_dir_entry(entry_result: io::Result<std::fs::DirEntry>) -> Option<(P
 
 /// Unix [`RuntimeDir`] backend.
 ///
-/// Private module (`runtime_dir/unix.rs`) so the trait impl + private
-/// liveness probe share state without leaking implementation details onto
-/// the crate's public API.  Re-exported as [`UnixRuntimeDir`] below.
+/// Private module (`runtime_dir/unix.rs`) so the trait impl does not leak
+/// implementation details onto the crate's public API.  Re-exported as
+/// [`UnixRuntimeDir`] below.
 #[cfg(unix)]
 #[path = "runtime_dir/unix.rs"]
 mod unix_impl;
@@ -287,7 +289,7 @@ pub use unix_impl::UnixRuntimeDir;
 /// Windows [`RuntimeDir`] backend.
 ///
 /// Private module (`runtime_dir/win.rs`) so the trait impl + private
-/// helpers (wide path encoding, liveness probe) share state without
+/// helper (wide path encoding) share state without
 /// leaking implementation details onto the crate's public API.
 /// Re-exported as [`WindowsRuntimeDir`] below.
 #[cfg(windows)]

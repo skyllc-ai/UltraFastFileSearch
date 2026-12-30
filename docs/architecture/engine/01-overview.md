@@ -130,7 +130,6 @@ uffs-mft/src/
 │   │   ├── base.rs             # Constructors, lookup, stats
 │   │   ├── builder.rs          # Index building from parsed records
 │   │   ├── tree.rs             # Tree metrics (treesize, descendants)
-│   │   ├── merge.rs            # Fragment merging for multi-chunk reads
 │   │   ├── extensions.rs       # Extension interning table
 │   │   ├── paths.rs            # Path resolution (FRS → full path)
 │   │   ├── dataframe.rs        # MftIndex → Polars DataFrame conversion

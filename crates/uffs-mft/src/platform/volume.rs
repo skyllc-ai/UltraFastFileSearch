@@ -879,9 +879,36 @@ impl VolumeHandle {
     /// pointer: `SetFilePointerEx` + `ReadFile` on it never returns, and
     /// every read has to carry its offset in an `OVERLAPPED`.  After
     /// [`Self::open_device_path`] it is a synchronous handle.
+    ///
+    /// To read file content, use [`Self::read_runs`]: it reads correctly
+    /// through either kind of handle.
     #[must_use]
     pub const fn raw_handle(&self) -> HANDLE {
         self.handle
+    }
+
+    /// Read the first `size` bytes of a non-resident attribute from its data
+    /// runs.
+    ///
+    /// `runs` are the attribute's data runs in order (see
+    /// [`crate::ntfs::DataRun`]), `size` its data size in bytes.  Sparse runs
+    /// read as zeroes, runs past `size` are not read, and the result is
+    /// exactly `size` bytes long.
+    ///
+    /// This is the way to read file content through a `VolumeHandle`: every
+    /// read carries its own offset, which works on the Access Broker's
+    /// overlapped handle and on a synchronous handle alike, so the caller
+    /// needs neither [`Self::raw_handle`] nor to know how the volume was
+    /// opened.
+    ///
+    /// # Errors
+    ///
+    /// [`MftError::InvalidData`] if the run list cannot describe a place on
+    /// a volume (negative cluster number, a length that overflows) or the
+    /// stream is too large to hold in memory; [`MftError::Io`] if a read
+    /// fails.
+    pub fn read_runs(&self, runs: &[crate::ntfs::DataRun], size: u64) -> Result<Vec<u8>> {
+        super::run_read::read_runs(self.handle, runs, self.volume_data.bytes_per_cluster, size)
     }
 
     /// Whether this handle corresponds to the *live* volume, as opposed
@@ -1285,7 +1312,13 @@ impl VolumeHandle {
             );
             return self.single_contiguous_extent();
         }
-        crate::parse::apply_fixup(&mut record);
+        if !crate::parse::apply_fixup(&mut record) {
+            tracing::warn!(
+                drive = %self.volume,
+                "FRS 0 is not a FILE record or has a torn sector; assuming single contiguous MFT extent (index may be partial on a fragmented MFT)"
+            );
+            return self.single_contiguous_extent();
+        }
 
         let runs = AttributeIterator::new(&record)
             .and_then(|mut attrs| {

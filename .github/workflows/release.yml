@@ -359,7 +359,7 @@ jobs:
         include:
           # Timeouts are sized for a COLD build (empty rust-cache).
           # LTO=fat + codegen-units=1 + Polars-heavy workspace is slow on
-          # 2-core GitHub-hosted runners — especially ubuntu-22.04.  Warm
+          # 2-core GitHub-hosted runners.  Warm
           # subsequent runs are roughly 1/3 of these numbers.
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -381,7 +381,7 @@ jobs:
           # allocator is irrelevant. Built via cargo-zigbuild (zig supplies the
           # C cross-toolchain + static link cleanly, incl. the mimalloc C dep).
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-22.04
+            os: ubuntu-26.04
             artifact-name: uffs-linux-x64
             binary-suffix: ""
             rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-Wl,--gc-sections"
@@ -397,7 +397,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Polars + ring + LTO=fat combined consume significant disk on
-          # ubuntu-22.04's default 14GB free budget.  Reclaim ~20GB from
+          # the Ubuntu runner's free disk (14 GB by default).  Reclaim ~20GB from
           # preinstalled SDKs we do not use for a release build.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm
@@ -507,13 +507,19 @@ jobs:
           # the static-musl build with locally (this workflow leg only runs at
           # release time, so it cannot drift-test itself — pin what is proven).
           rustup target add ${{ matrix.target }}
-          python3 -m pip install --user "ziglang==0.14.1"
-          # cargo-zigbuild finds zig via `python3 -m ziglang`; expose it on PATH
-          # as `zig` for good measure.
-          printf 'exec python3 -m ziglang "$@"\n' | sudo tee /usr/local/bin/zig >/dev/null
+          # The wheel goes into a virtual environment of its own.  Ubuntu's
+          # Python refuses `pip install --user` (PEP 668) since 24.04; the
+          # runner image lifts that with a setting it calls a workaround, and
+          # this step does not rest on it.
+          python3 -m venv "$RUNNER_TEMP/zig-venv"
+          "$RUNNER_TEMP/zig-venv/bin/python" -m pip install "ziglang==0.17.1"
+          # cargo-zigbuild runs `zig` from PATH: a script with an interpreter
+          # line, so that it starts from any program and not only from a shell.
+          printf '#!/bin/sh\nexec "%s" -m ziglang "$@"\n' "$RUNNER_TEMP/zig-venv/bin/python" \
+            | sudo tee /usr/local/bin/zig >/dev/null
           sudo chmod +x /usr/local/bin/zig
           zig version
-          cargo install --locked cargo-zigbuild@0.22.3
+          cargo install --locked cargo-zigbuild@0.25.1
           # No `cargo zigbuild --version` smoke here: `cargo zigbuild <args>`
           # forwards to the `zigbuild` subcommand, which has no `--version`
           # (it errors "unexpected argument '--version'"). The real proof is
@@ -1101,7 +1107,7 @@ jobs:
       #
       #      and prove the SBOM came from this exact workflow run.
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-cyclonedx
 

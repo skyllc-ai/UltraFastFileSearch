@@ -71,6 +71,9 @@ on this workspace and are now baked into the recipe + install path:
    below).  `just install-dev-tools` therefore downloads the official
    ziglang.org tarball into `~/.local/zig/0.14.1/` and symlinks it
    into `~/.cargo/bin/zig` so it shadows any `brew install zig`.
+   Re-tested on 2026-12-29: zig 0.17.1 builds `psm` and `blake3`, and
+   with them the whole static Linux release, so the pin moved to
+   0.17.1 (recipe, `release.yml` and `scripts/ci/gates.toml`).
 
 2. **`target-cpu=native` rustflags override.**  `.cargo/config.toml`
    sets `rustflags = ["-C", "target-cpu=native", …]` for the Linux

@@ -459,7 +459,7 @@ on: pull_request
 jobs:
   classify:
     name: Classify changes
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     outputs:
       rust: ${{ steps.x.outputs.rust }}
     steps:
@@ -467,7 +467,7 @@ jobs:
 
   fmt:
     name: Format check
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.rust == 'true'
     steps:
@@ -475,14 +475,14 @@ jobs:
 
   file-size:
     name: File size
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     steps:
       - run: bash check.sh
 
   sanity:
     name: Sanity
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.code == 'true'
     steps:
@@ -490,7 +490,7 @@ jobs:
 
   required:
     name: PR Fast CI / required
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: always()
     needs:
       - classify
@@ -587,7 +587,7 @@ jobs:
         // Remove the `sanity` job — both cargo-check and vet fold
         // into it, so we expect 2 issues (one per gate).
         let workflow = WORKFLOW_FIXTURE.replace(
-            "  sanity:\n    name: Sanity\n    runs-on: ubuntu-22.04\n    needs: classify\n    if: needs.classify.outputs.code == 'true'\n    steps:\n      - run: cargo check\n\n",
+            "  sanity:\n    name: Sanity\n    runs-on: ubuntu-26.04\n    needs: classify\n    if: needs.classify.outputs.code == 'true'\n    steps:\n      - run: cargo check\n\n",
             "",
         );
         let issues = validate_fixture(MANIFEST_FIXTURE, &workflow);

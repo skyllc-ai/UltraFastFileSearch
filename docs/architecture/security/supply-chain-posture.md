@@ -6,6 +6,14 @@
 Status as of **2026-05-12** · Maintainer: `@githubrobbi` · Review cadence: monthly
 
 **Changelog**:
+- 2026-12-29 — **Dependabot auto-merge removed** (v0.6.49).  The
+  `dependabot-auto-merge.yml` workflow put every patch-level Dependabot
+  pull request into the merge queue by itself, one full CI run each,
+  at a time nobody chose: on the day v0.6.48 shipped, a bump of
+  `release-plz/action` queued itself while that release's publish step
+  was still to run.  Every Dependabot pull request is now read by a
+  maintainer and folded into the next release batch; none merges on
+  its own.
 - 2026-05-12 — **`cargo-machete` promoted to pre-push + pr-fast hard gate**.
   Sub-second AST-based unused-dependency detector, complementary to the
   existing weekly `cargo-udeps` check (compile-driven, nightly-only,
@@ -82,6 +90,7 @@ Status as of **2026-05-12** · Maintainer: `@githubrobbi` · Review cadence: mon
     are satisfied.  Minor, major, and security-advisory bumps keep
     the existing manual-review path.  Net effect: reviewer time
     reclaimed for the bumps that actually carry review signal.
+    (Removed again on 2026-12-29, see the entry above.)
 
 This document captures UFFS's current supply-chain defences, the threat
 model they address, and the concrete gaps that are deferred (with
@@ -119,8 +128,7 @@ control lands or a deferred item is promoted.
 | Structural audit | `cargo-geiger` via `just geiger` | unsafe / build.rs / proc-macro footprint | On-demand (monthly) | No |
 | Semantic SAST | `codeql.yml` (Rust, public preview) | Dataflow-based bug patterns (path / SQL / regex injection, crypto misuse, unvalidated redirects) | PR + Tuesdays 06:30 UTC | Informational (not a required gate yet) |
 | Windows regression check | `pr-fast.yml::windows-lint` job | `cargo clippy --workspace --all-targets --all-features --locked --no-deps -- -D warnings` on `windows-latest` | **Every PR** (was weekly Tier 2 pre-PR-#138; now PR-time) | GitHub-required-check |
-| Human review for minor/major bumps | Dependabot PRs for minor + major + security advisories are NOT auto-merged | Minor / major / security-advisory bumps | Every Dependabot PR | GitHub enforces |
-| Gated auto-merge for patch bumps | `dependabot-auto-merge.yml` | Only `version-update:semver-patch` bumps with NO active security advisory, gated on all required checks (cargo-deny, cargo-vet, clippy, tests, doc-tests, file-size policy) + branch-protection rules (signed commits, required reviews) | Every Dependabot PR | Gates enforced via required checks + branch protection |
+| Human review for every bump | No Dependabot PR is merged automatically (patch, minor, major or security advisory); a maintainer reads it and folds it into the next release batch | Every dependency and action update | Every Dependabot PR | No workflow enables auto-merge; `main` only takes merge-queue merges |
 
 ## Threat model and coverage matrix
 
@@ -129,7 +137,7 @@ control lands or a deferred item is promoted.
 | Known CVE in a dep | High | `cargo-deny` RustSec DB on every PR | Low — CI gates |
 | Unknown (zero-day) CVE | High | None specific; detection delayed | Medium — industry-wide |
 | Typo-squatted dep added via PR | Medium | `deny.toml` `[sources]` allow-list + `unknown-git = warn` | Low |
-| Maintainer-account compromise → silent minor-version malicious bump | **High** | `cargo-vet check` requires upstream or local audit for the new version; human review mandatory for minor+ / security-advisory bumps; `dependabot-review.yml` tree-growth annotation + human review of diffs.  Patch-level auto-merge is gated on cargo-vet + cargo-deny + the dep-tree-growth annotation, so a malicious patch still hits the same audit-trail wall as a manual-merge path | **Low-medium** — cargo-vet covers most crates via Mozilla/Google imports; residual is the first N days after a malicious version lands until upstream audits it (or we audit locally) |
+| Maintainer-account compromise → silent minor-version malicious bump | **High** | `cargo-vet check` requires upstream or local audit for the new version; human review mandatory for every bump, patch level included (no Dependabot PR merges on its own); `dependabot-review.yml` tree-growth annotation + human review of diffs | **Low-medium** — cargo-vet covers most crates via Mozilla/Google imports; residual is the first N days after a malicious version lands until upstream audits it (or we audit locally) |
 | Malicious `build.rs` / proc-macro executing in CI | **High** | Dependabot PRs run with **read-only `GITHUB_TOKEN`** + no repo secrets (GitHub default); `permissions:` block denies writes elsewhere; `cargo-vet` imports from Mozilla/Google are the primary vetting signal for new build-script crates | **Medium** — blast radius bounded (runner has no sensitive tokens); new unaudited crate bumps are caught by `cargo vet check`, forcing a conscious decision |
 | Release binary swapped on GitHub Release page | Medium | SHA256 `CHECKSUMS.txt` + SLSA build-provenance attestation via `gh attestation verify` | Low — requires attacker to also swap attestation, which is stored in GitHub Attestations API (separate audit trail) |
 | SBOM swapped on GitHub Release page (misleading component inventory) | Medium | `sbom-*.cdx.json` files are covered by the same SLSA attestation as the binaries — `gh attestation verify` on the SBOM matches only if the bytes match this workflow run | Low — inherits the binary-swap residual |
@@ -560,7 +568,6 @@ on `main` at branch-open time.
 - `.github/workflows/release.yml` — SLSA attestation + ancestor check + CycloneDX SBOM
 - `.github/workflows/codeql.yml` — Rust SAST (public preview)
 - `.github/workflows/dependabot-review.yml` — dep-tree growth annotation
-- `.github/workflows/dependabot-auto-merge.yml` — patch-level auto-merge gate
 - `.github/workflows/cargo-vet-refresh.yml` — weekly imports refresh
 - `.github/workflows/auto-tag-release.yml` — tagging bridge
 - `just/analysis.just` — `just geiger` / `just geiger-summary` recipes

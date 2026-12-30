@@ -67,7 +67,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'preview-binaries'))
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     outputs:
       sha: ${{ steps.s.outputs.sha }}
@@ -107,7 +107,7 @@ jobs:
   verify-pr-fast-green:
     name: Verify PR Fast CI is green
     needs: gate
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 32
     steps:
       - name: Poll check-runs for PR Fast CI / required
@@ -150,7 +150,7 @@ jobs:
   build-windows:
     name: Build Windows binaries
     needs: [gate, verify-pr-fast-green]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       # Same CPU baseline as release.yml's Windows matrix rows.
@@ -169,7 +169,7 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - run: rustup target add x86_64-pc-windows-msvc
 
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-xwin
 
@@ -180,9 +180,9 @@ jobs:
       - name: Locate llvm-rc for winresource (xwin cross-compile)
         # `winresource` v0.1.31 (`lib.rs:735-736`) hardcodes
         # `PathBuf::from("llvm-rc")` on `cfg(unix)` and spawns it without
-        # any PATH augmentation from `cargo-xwin`.  On ubuntu-22.04 runners
-        # `llvm-rc` ships with the preinstalled LLVM toolchain but lives
-        # at `/usr/lib/llvm-<N>/bin/llvm-rc` — NOT on the default PATH.
+        # any PATH augmentation from `cargo-xwin`.  On GitHub's Ubuntu
+        # runners `llvm-rc` lives at `/usr/lib/llvm-<N>/bin/llvm-rc` — NOT
+        # on the default PATH.
         # Result: `crates/uffs-cli/build.rs` panics at `res.compile()` with
         # `Os { code: 2, kind: NotFound }` on every fresh xwin build, even
         # though the tool is installed.  Exporting `RC_PATH` tells
@@ -190,9 +190,25 @@ jobs:
         # `RC_PATH` precedence over the hardcoded fallback).  Version-
         # robust: picks the highest-numbered LLVM dir so a runner image
         # bump doesn't re-break this.
+        #
+        # The tool is in the `llvm-<N>` package.  The image build installs
+        # `clang-<N>`, and on Ubuntu 26.04 that package only recommends
+        # `llvm-<N>`: the tool is on the image for as long as the image
+        # build installs recommended packages.  When it is missing, the
+        # distribution's default `llvm` is installed here instead of
+        # failing the build.
         run: |
           set -euo pipefail
-          RC_PATH="$(find /usr/lib/llvm-* -name llvm-rc 2>/dev/null | sort -V | tail -1)"
+          locate_llvm_rc() {
+            find /usr/lib -maxdepth 3 -path '/usr/lib/llvm-*/bin/llvm-rc' 2>/dev/null | sort -V | tail -n 1
+          }
+          RC_PATH="$(locate_llvm_rc)"
+          if [[ ! -x "$RC_PATH" ]]; then
+            echo "llvm-rc is not on this image; installing the llvm package"
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends llvm
+            RC_PATH="$(locate_llvm_rc)"
+          fi
           test -x "$RC_PATH" || { echo "llvm-rc not found under /usr/lib/llvm-*"; exit 1; }
           echo "Located llvm-rc at: $RC_PATH"
           echo "RC_PATH=$RC_PATH" >> "$GITHUB_ENV"
@@ -260,7 +276,7 @@ jobs:
 
       - run: rustup toolchain install --no-self-update
 
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest
 
@@ -309,7 +325,7 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
 
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest
 
@@ -334,7 +350,7 @@ jobs:
   manifest:
     name: Emit manifest.json
     needs: [gate, build-windows, build-test-archive, smoke-windows]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -379,7 +395,7 @@ jobs:
               "rustc_version":     rustc,
               "nextest_version":   nextest,
               "target":            "x86_64-pc-windows-msvc",
-              "build_os":          "ubuntu-22.04 (cargo-xwin)",
+              "build_os":          "ubuntu-26.04 (cargo-xwin)",
               "files":             files,
           }, indent=2))
           PY

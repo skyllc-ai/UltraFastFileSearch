@@ -325,7 +325,7 @@ pub use ntfs::{
     IndexHeader, IndexRoot, MultiSectorHeader, NameInfo, NonResidentAttributeData, NtfsBootSector,
     ReparseMountPointBuffer, ReparsePointHeader, ReparseTag, ResidentAttributeData,
     StandardInformation, StreamInfo, apply_usa_fixup, data_runs_iter_from_attribute,
-    extract_data_runs_from_attribute, fixup_file_record, parse_data_runs, parse_data_runs_iter,
+    extract_data_runs_from_attribute, parse_data_runs, parse_data_runs_iter,
 };
 // Caller's effective uid (Unix-only) — daemon-management uses it to decide
 // whether managing the *running* daemon needs elevation (owner comparison).

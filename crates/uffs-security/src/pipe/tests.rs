@@ -106,7 +106,7 @@ fn fnv1a_known_vector() {
     //
     // The previous hardcoded `0x8584_8993_3606_5430` was stale: this
     // test is inside a `#![cfg(windows)]` module, `pr-fast.yml`'s
-    // `Tests` job runs on `ubuntu-22.04`, and `Windows compile check`
+    // `Tests` job runs on Linux, and `Windows compile check`
     // is compile-only — so the assertion had NEVER executed in CI
     // before `preview-artifacts.yml`'s `smoke-windows` job (first
     // ran 2026-04-24, PR #52 run 24873800282).  See tracking issue
@@ -191,38 +191,12 @@ fn pipe_name_errors_say_what_was_wrong() {
 }
 
 #[test]
-fn user_sid_is_an_account_sid_whichever_way_it_is_resolved() {
-    let current = current_token_user_sid().expect("process token user");
+fn user_sid_is_an_account_sid() {
+    let current = current_user_sid_string().expect("process token user");
     assert!(
         current.starts_with("S-1-5-"),
         "an NT-authority account SID: {current}"
     );
-    assert_eq!(
-        current_user_sid_string().expect("resolved SID"),
-        current,
-        "the resolved user is the user of this process's token"
-    );
-}
-
-#[test]
-fn linked_token_names_the_same_user_as_the_process_token() {
-    // A UAC split token pair (elevated / filtered) belongs to one logon of
-    // one account: the two tokens differ in groups, privileges and
-    // integrity level, never in the user. Sessions without a split token
-    // (UAC off, built-in Administrator, service accounts) have no linked
-    // token at all.
-    match linked_token_user_sid() {
-        Ok(linked) => assert_eq!(
-            linked,
-            current_token_user_sid().expect("process token user"),
-            "the linked token is another token of the same user"
-        ),
-        Err(err) => assert_eq!(
-            err.kind(),
-            io::ErrorKind::NotFound,
-            "the only acceptable failure is: no linked token ({err})"
-        ),
-    }
 }
 
 #[test]
@@ -251,7 +225,7 @@ fn token_user_info_reads_a_valid_sid() {
         assert!(leftover.0.is_null(), "LocalFree refused the block");
         decoded.expect("ASCII")
     };
-    assert_eq!(text, current_token_user_sid().expect("process token user"));
+    assert_eq!(text, current_user_sid_string().expect("process token user"));
 }
 
 #[test]
@@ -349,9 +323,9 @@ fn opening_the_process_token_does_not_leak_handles() {
         count
     }
 
-    // Each resolution opens the process token (and, where there is one, the
-    // linked token). Other tests open and close handles of their own while
-    // this runs, which moves the count by a handful — not by thousands.
+    // Each resolution opens the process token. Other tests open and close
+    // handles of their own while this runs, which moves the count by a
+    // handful — not by thousands.
     const ROUNDS: u32 = 5_000;
     let before = handle_count();
     for _ in 0..ROUNDS {

@@ -306,7 +306,7 @@ on: pull_request
 jobs:
   classify:
     name: Classify changes
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
     steps:
@@ -314,7 +314,7 @@ jobs:
 
   fmt:
     name: Format check
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.rust == 'true'
     steps:
@@ -322,7 +322,7 @@ jobs:
 
   clippy:
     name: Clippy
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, sanity]
     if: needs.classify.outputs.code == 'true'
     steps:
@@ -330,7 +330,7 @@ jobs:
 
   required:
     name: PR Fast CI / required
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: always()
     needs:
       - classify
@@ -379,7 +379,7 @@ jobs:
 jobs:
   alone:
     name: Alone
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     steps:
       - run: echo
 ";
@@ -394,7 +394,7 @@ jobs:
   q:
     name: "Quoted name"
     if: 'always()'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 "#;
         let workflow = parse(yaml).unwrap();
         let q = &workflow.jobs["q"];
@@ -409,7 +409,7 @@ jobs:
 jobs:
   complex:
     name: Complex
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [a, b]
     env:
       RUSTFLAGS: -D warnings
@@ -449,7 +449,7 @@ jobs:
 jobs:
   bad:
     needs: [a, b
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 ";
         let err = parse(yaml).unwrap_err();
         assert!(format!("{err:#}").contains("closing `]`"), "got: {err:#}");
@@ -468,7 +468,7 @@ jobs:
       - a
       - b
 
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 ";
         let workflow = parse(yaml).unwrap();
         assert_eq!(workflow.jobs["j"].needs, vec!["a", "b"]);

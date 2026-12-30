@@ -3,8 +3,8 @@
 
 //! Windows [`RuntimeDir`] backend.
 //!
-//! The trait impl and its private helpers (wide path encoding, liveness
-//! probe) live together here without leaking implementation details onto
+//! The trait impl and its private helper (wide path encoding) live together
+//! here without leaking implementation details onto
 //! the crate's public API; the type is re-exported as `WindowsRuntimeDir` by
 //! the parent module. The whole module is gated behind `#[cfg(windows)]` at
 //! the `mod` declaration, so the individual items need no per-item `cfg`.
@@ -16,12 +16,10 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::FromRawHandle as _;
 use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE,
     FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_MODE,
 };
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::core::PCWSTR;
 
 use super::{RuntimeDir, RuntimeFile, sweep_pid_directories};
@@ -122,61 +120,11 @@ impl RuntimeDir for WindowsRuntimeDir {
     }
 
     fn cleanup_orphans(&self, parent_dir: &Path) -> io::Result<usize> {
-        sweep_pid_directories(parent_dir, |pid| !is_pid_alive(pid))
-    }
-}
-
-/// Liveness probe: is the process `pid` still running?
-///
-/// Opens the process for `SYNCHRONIZE` (the one right the check below
-/// needs) and asks whether its handle is signalled, which it is from the
-/// moment the process has exited.
-///
-/// Being able to open the process is not the answer on its own: Windows
-/// keeps an exited process openable for as long as any handle to it is
-/// open (its parent's, a monitoring tool's), and such a process must read
-/// as dead or its runtime directory is never swept.
-///
-/// Whatever cannot be decided reads as alive, because the caller deletes
-/// the directory of a pid that reads as dead.  Dead is a signalled handle,
-/// or an open refused with `ERROR_INVALID_PARAMETER`, which is how Windows
-/// says no process has that pid.  A process we may not open
-/// (`ERROR_ACCESS_DENIED` — protected, or another user's), an open that
-/// fails for want of memory or handles, and a wait that fails all count
-/// as alive.
-fn is_pid_alive(pid: u32) -> bool {
-    // SAFETY: `OpenProcess` is a well-defined Win32 API.  `pid`
-    // is an integer; the kernel validates it.  On failure the
-    // function returns `Err`, never a dangling handle.
-    #[expect(unsafe_code, reason = "Win32 OpenProcess FFI for liveness probe")]
-    let result = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) };
-    match result {
-        Ok(handle) => {
-            // SAFETY: `handle` was just returned by `OpenProcess` with
-            // `SYNCHRONIZE` access and is still open.  A zero timeout
-            // makes the call a poll: it never blocks.
-            #[expect(unsafe_code, reason = "Win32 WaitForSingleObject FFI, zero timeout")]
-            let state = unsafe { WaitForSingleObject(handle, 0) };
-            // SAFETY: `handle` was returned by `OpenProcess` above
-            // and is not aliased.  Closing balances the open.
-            #[expect(unsafe_code, reason = "CloseHandle balances OpenProcess above")]
-            let close_result = unsafe { CloseHandle(handle) };
-            if let Err(err) = close_result {
-                tracing::debug!(pid, err = ?err, "is_pid_alive: CloseHandle failed");
-            }
-            // Signalled = exited.  `WAIT_TIMEOUT` = still running.
-            state != WAIT_OBJECT_0
-        }
-        Err(err) => {
-            // `ERROR_INVALID_PARAMETER` is the one failure that says "no
-            // such process".  `code()` is an HRESULT (`0x80070057`), so
-            // the comparison is against the HRESULT form.  Every other
-            // failure leaves the question open, and an open question is
-            // not a reason to delete a directory: before, only
-            // `ERROR_ACCESS_DENIED` read as alive, and a live daemon whose
-            // open failed for any other reason had its directory swept.
-            err.code() != windows::Win32::Foundation::ERROR_INVALID_PARAMETER.to_hresult()
-        }
+        // Whatever cannot be decided counts as running: the sweep deletes
+        // the directory of a pid that reads as gone.
+        sweep_pid_directories(parent_dir, |pid| {
+            !crate::process::process_state(pid).may_be_running()
+        })
     }
 }
 

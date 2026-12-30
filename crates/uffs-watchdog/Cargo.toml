@@ -72,5 +72,15 @@ serde_json.workspace = true
 
 anyhow.workspace = true
 
+# `--version`, in the form every UFFS binary prints it.
+uffs-version.workspace = true
+
+# Stamps the commit the version line names, and embeds the UFFS icon,
+# version info and shared app.manifest into `uffs-watchdog.exe` (see
+# build.rs), as the other shipped binaries do.
+[build-dependencies]
+uffs-version = { workspace = true, features = ["build"] }
+winresource.workspace = true
+
 [lints]
 workspace = true

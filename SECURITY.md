@@ -105,15 +105,14 @@ rationale, and operational playbook.
   CodeQL's public preview (since CodeQL 2.22.1, July 2025); findings
   are informational until we have a few weeks of clean baselines.
 - **Automated dependency updates** — Dependabot monitors Cargo and GitHub
-  Actions dependencies.  **Patch-level bumps** are eligible for
-  auto-merge via `.github/workflows/dependabot-auto-merge.yml` — but
-  only if ALL required checks are green (`cargo-deny`, `cargo vet
-  check --locked`, clippy, tests, doc-tests, file-size policy) and
-  there is no active security advisory.  **Minor and major bumps**
-  continue to require human review and manual merge.  Auto-merge
-  never bypasses `main`'s branch protection rules (signed commits,
-  required reviews, required checks) — it just queues the merge for
-  when those conditions are met.
+  Actions dependencies and opens a pull request for each update.  None
+  of them is merged automatically, at any update level.  A maintainer
+  reads the change, checks an action's pin against the upstream tag or
+  a crate against its `cargo vet` audit, and folds the commit into the
+  next release batch, where it passes the same gates as every other
+  change (`cargo-deny`, `cargo vet check --locked`, clippy, tests,
+  doc-tests, file-size policy) under `main`'s branch protection rules
+  (signed commits, required checks).
 
 ### CI / release pipeline
 

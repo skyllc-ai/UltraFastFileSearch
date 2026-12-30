@@ -347,7 +347,11 @@ pub fn read_upcase_table(drive: crate::platform::DriveLetter) -> Result<Box<[u16
     // fails on it — the old "$UpCase: parameter is incorrect" failure).
     let mut record = vec![0_u8; rs];
     super::volume::read_handle_at(handle.raw_handle(), frs10_offset, &mut record)?;
-    apply_fixup(&mut record);
+    if !apply_fixup(&mut record) {
+        return Err(MftError::InvalidData(
+            "$UpCase (FRS 10): not a FILE record, or one of its sectors is torn".to_owned(),
+        ));
+    }
 
     // Parse data runs.
     let info = parse_data_runs(&record)?;

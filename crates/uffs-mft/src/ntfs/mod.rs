@@ -49,18 +49,21 @@ pub(crate) use self::metadata::{
     STANDARD_INFO_SIZE_V12, STANDARD_INFO_SIZE_V30, StandardInformationExtended,
     is_internal_windows_stream,
 };
-// `FILE_RECORD_MAGIC` is the on-disk magic value used by [`parse::fixup`] to
-// recognise FILE records.  `SECTOR_SIZE_U64` is the u64 alias used by the
-// Windows-only I/O readers.  Neither is part of the crate's public surface;
-// `pub(crate) use` keeps them reachable through this module-level facade for
-// internal consumers without re-publishing them externally.
+// `FILE_RECORD_MAGIC` is the on-disk magic value of a FILE record; the tests
+// build records with it.  `SECTOR_SIZE_U64` is the u64 alias used by the
+// Windows-only I/O readers.  `parse_multi_sector_header` decodes the header
+// [`crate::parse::apply_fixup`] checks.  None is part of the crate's public
+// surface; `pub(crate) use` keeps them reachable through this module-level
+// facade for internal consumers without re-publishing them externally.
+#[cfg(test)]
 pub(crate) use self::records::FILE_RECORD_MAGIC;
 #[cfg(windows)]
 pub(crate) use self::records::SECTOR_SIZE_U64;
+pub(crate) use self::records::parse_multi_sector_header;
 pub use self::records::{
     AttributeIterator, AttributeRecordHeader, AttributeRef, AttributeType, FileRecordSegmentHeader,
     MultiSectorHeader, NonResidentAttributeData, ResidentAttributeData, SECTOR_SIZE,
-    apply_usa_fixup, fixup_file_record,
+    apply_usa_fixup,
 };
 
 /// Extracts the File Record Segment number from a file reference.
