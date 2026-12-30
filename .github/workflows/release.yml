@@ -928,20 +928,22 @@ jobs:
           retention-days: 30
 
   # ═══════════════════════════════════════════════════════════════════════════
-  # Phase 2b: The user manual as one PDF
+  # Phase 2b: The user manual as one page, one PDF and one e-book
   # ═══════════════════════════════════════════════════════════════════════════
   #
-  # `docs/user-manual/` joined into one document and printed
-  # (`scripts/docs/build_manual.py`, the same script `just manual-pdf` runs
-  # on a workstation).  A published release is immutable here, so the PDF
-  # cannot be added afterwards: it is built beside the binaries and goes
-  # through the same checksum and attestation steps as every other asset.
+  # `docs/user-manual/` joined into one document and rendered by md2html
+  # (`scripts/docs/build_manual.py`, the same script `just manual` runs on
+  # a workstation): one HTML page that carries its styles, search, images
+  # and diagrams and reads offline, and from that page a PDF and an EPUB.
+  # A published release is immutable here, so the three files cannot be
+  # added afterwards: they are built beside the binaries and go through
+  # the same checksum and attestation steps as every other asset.
   #
-  # macOS because md2html prints through Chrome, which the macOS image
-  # ships in /Applications, where md2html looks first.  The script needs
-  # no Python package and runs on the image's own python3.
+  # macOS because md2html prints the PDF through Chrome, which the macOS
+  # image ships in /Applications, where md2html looks first.  The script
+  # needs no Python package and runs on the image's own python3.
   build-manual:
-    name: 📖 Build the PDF manual
+    name: 📖 Build the manual (HTML, PDF, EPUB)
     runs-on: macos-latest
     needs: release-preparation
     timeout-minutes: 10
@@ -978,10 +980,19 @@ jobs:
         run: |
           set -euo pipefail
           md2html --version
+          # The day the manual shows, and the stamp inside the EPUB, are
+          # the release commit's: the same commit gives the same page and
+          # the same book whenever it is built.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
           python3 -B scripts/docs/build_manual.py --self-test \
-            --out dist/manual --pdf --ref "$RELEASE_TAG"
+            --out dist/manual --html --pdf --epub --ref "$RELEASE_TAG"
           mkdir -p manual-artifact
-          cp "dist/manual/UFFS-User-Manual-${RELEASE_TAG}.pdf" manual-artifact/
+          # The three share one name: the page's download menu offers the
+          # PDF and the EPUB by that name, beside the page.
+          for form in html pdf epub; do
+            cp "dist/manual/UFFS-User-Manual-${RELEASE_TAG}.${form}" manual-artifact/
+          done
           ls -la manual-artifact/
 
       - name: Upload the manual
@@ -1063,8 +1074,9 @@ jobs:
                 filename=$(basename "$file")
                 # ZIP bundles keep their original name (the platform
                 # suffix is already baked into matrix.artifact-name), and
-                # so does the manual (`UFFS-User-Manual-<tag>.pdf`).
-                if [[ "$filename" == *.zip || "$filename" == *.pdf ]]; then
+                # so does the manual (`UFFS-User-Manual-<tag>.html`,
+                # `.pdf` and `.epub`).
+                if [[ "$filename" == *.zip || "$filename" == UFFS-User-Manual-* ]]; then
                   cp "$file" "final-release/$filename"
                   continue
                 fi
@@ -1270,9 +1282,15 @@ jobs:
           - Use with `--mft-file` to analyse captured MFT snapshots on servers, forensics VMs, or in Docker.
 
           ### 📖 User manual
+          Every chapter of the [user manual](https://github.com/${{ github.repository }}/blob/${{ needs.release-preparation.outputs.tag }}/docs/user-manual/README.md)
+          in one file, for reading offline, in three forms:
+          - **`UFFS-User-Manual-${{ needs.release-preparation.outputs.tag }}.html`**:
+            one page for the browser, with an outline, search, light and
+            dark themes, and every image and diagram inside the file.
           - **`UFFS-User-Manual-${{ needs.release-preparation.outputs.tag }}.pdf`**:
-            every chapter of the [user manual](https://github.com/${{ github.repository }}/blob/${{ needs.release-preparation.outputs.tag }}/docs/user-manual/README.md)
-            in one PDF, for reading offline.
+            the same page, printed.
+          - **`UFFS-User-Manual-${{ needs.release-preparation.outputs.tag }}.epub`**:
+            the same page as an EPUB 3 book, for e-readers.
 
           ## 🔐 Verification
 

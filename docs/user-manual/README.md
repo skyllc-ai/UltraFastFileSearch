@@ -9,6 +9,11 @@ command line `uffs`, the background daemon, the terminal UI and the MCP
 server for AI agents. It describes the latest release; the changelog at
 the root of the repository lists what changed in each one.
 
+Each [release](https://github.com/skyllc-ai/UltraFastFileSearch/releases)
+also carries the whole manual as one file to read offline, among its
+assets: `UFFS-User-Manual-<version>.html` for the browser, `.pdf` to
+print, and `.epub` for an e-reader.
+
 Read the chapters in this order; each one builds on the ones before it.
 
 1. [Installation](installation.md): WinGet, the release zips, the one-line

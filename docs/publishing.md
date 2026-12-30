@@ -110,8 +110,9 @@ These must all be ✅ before the R9 go-live PR opens:
 - [ ] Assets visible on the GitHub Release page: the per-platform
       ZIP bundles and raw binaries, `CHECKSUMS.txt` / `SHA256SUMS`,
       one SBOM per crate, and the manual as
-      `UFFS-User-Manual-<tag>.pdf` (see `release.yml` for the asset
-      manifest; the `build-manual` job builds the PDF).
+      `UFFS-User-Manual-<tag>.html`, `.pdf` and `.epub` (see
+      `release.yml` for the asset manifest; the `build-manual` job
+      builds all three).
 - [ ] Publish job succeeds for all eligible crates (check Actions
       run logs; expect one successful publish step per publishable
       crate — currently 2: `uffs-time`, `uffs-text`).
