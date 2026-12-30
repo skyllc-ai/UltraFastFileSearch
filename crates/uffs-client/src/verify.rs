@@ -186,7 +186,7 @@ pub(crate) fn verify_daemon_pid_file(pid_path: &std::path::Path) -> bool {
 ///
 /// Returns `None` if the process is not found or the API is unavailable.
 #[cfg(target_os = "macos")]
-fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
     // MAXPATHLEN on macOS is 1024; proc_pidpath needs at least this
     let mut buf = vec![0_u8; 4096];
     let c_pid = i32::try_from(pid).ok()?;
@@ -206,7 +206,7 @@ fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
 
 /// Linux: reads `/proc/{pid}/exe` symlink.
 #[cfg(target_os = "linux")]
-fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
     let proc_path = format!("/proc/{pid}/exe");
     std::fs::read_link(&proc_path).ok()
 }
@@ -215,7 +215,7 @@ fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
 
 /// Windows: uses `QueryFullProcessImageNameW()`.
 #[cfg(target_os = "windows")]
-fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
+pub(crate) fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;
 
     use windows::Win32::Foundation::CloseHandle;
@@ -268,7 +268,7 @@ fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
 
 /// Fallback for unknown platforms.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn get_process_exe_path(_pid: u32) -> Option<PathBuf> {
+pub(crate) fn get_process_exe_path(_pid: u32) -> Option<PathBuf> {
     None // graceful degradation
 }
 

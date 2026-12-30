@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ci: `taiki-e/install-action` 2.91.10 and `release-plz/action` 0.5.150 (Dependabot #656), both pins checked against the upstream tags
 - tests: no CLI integration test goes on to a daemon. Four of them passed a line the CLI accepts and looked at what came back, which is the answer of whichever daemon runs on the machine; with an older one still running, one failed. What the CLI accepts is now pinned beside its check, and the `--` test uses a line the CLI refuses by itself
 - tests: the shmem tests write into a folder of their own. They wrote into the data folder of the user who ran them, and one of them swept every file there: other tests failed at random (three of four runs in a Linux container), and a daemon running on the same machine could lose a result file it was handing over
+- tests: the two tests that copy a program and start it wait out "text file busy" at the start and wait until the program says it is up before they move its file. Under `cargo test` on Linux the start failed in about one run in five; on macOS the system killed the freshly started program in about one run in sixty
 - supply-chain: every audit record in `supply-chain/audits.toml` names its auditor with the project's GitHub no-reply address, as the commits do
 
 ### Removed
