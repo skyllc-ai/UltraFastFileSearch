@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - docs: the line above the manual's title names the edition and its day (`UFFS v0.6.49 · 30 December 2026`) instead of the name of the Markdown file it was built from. The day is the release commit's (`SOURCE_DATE_EPOCH`), so the same commit gives the same page and the same EPUB whenever it is built. The page also carries a description and the publisher, and its mark links to the repository
 - docs: the manual build stops on anything md2html would only warn about (`md2html --check`: a diagram it cannot draw, an image it cannot read) and on an EPUB that is not one: the container is checked always, and `epubcheck` judges the book where it is installed
+- docs: the changelog of 0.6.48 names two changes that break code using `uffs-core` as a library, which it had left out: `search_index` returns a `Result`, and `SearchFilters` has two new public fields
 - hooks: the `manual-joins` gate also fails on a Mermaid block of a kind md2html does not draw (anything but a flowchart or a sequence diagram), which would be printed as its source. It still renders nothing and needs neither md2html nor a browser
 
 ## [0.6.49] - 2026-12-29
@@ -67,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- search: **breaking for code that uses `uffs-core` as a library** (added here after the release; found when a workspace that builds on these crates moved to 0.6.49). `search::backend::search_index` and `MultiDriveBackend::search` return `Result<SearchResult, SearchError>` instead of `SearchResult`: a `>` pattern that is not a valid regular expression is `SearchError::InvalidRegex` with the regex and the engine's explanation, where it was an empty result. A caller that checked the regex itself to tell the two apart can drop that check
+- search: **breaking for code that builds `search::filters::SearchFilters` field by field**: two public fields are new, `dot_names` and `resolved_dot_records`. They carry the whole names that pass an extension filter taken from a name pattern (`*.gitignore` also matches the file named `.gitignore`, which has no extension). Empty is right for a filter that comes from `--ext`, and `..Default::default()` fills them
 - docs: the user manual reads as a handbook: `docs/user-manual/README.md` is its entry (the chapters in reading order), every chapter has one shape, the glossary is one alphabetical table, and the MFT capture runbook moved to `docs/architecture/`
 - docs: the manual checked against the code: `--sort` directions, name (not path) matching, descendants, output formats, the TUI, the daemon's sockets, logs and cache, aggregation, MCP host configuration, updating, uninstalling and troubleshooting
 - cli: `uffs --daemon start` and `load` refuse a flag they do not take; `--mft-file` and `--drive` may be repeated (each adds); `restart` takes no flags
