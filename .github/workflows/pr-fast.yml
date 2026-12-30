@@ -375,7 +375,7 @@ jobs:
 
       - name: Install cargo-vet
         if: needs.classify.outputs.dep == 'true'
-        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-vet
 
@@ -546,7 +546,7 @@ jobs:
         with:
           shared-key: pr-fast-test-build
           save-if: 'false'
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest
 
@@ -587,7 +587,7 @@ jobs:
         with:
           shared-key: pr-fast-security
 
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-deny,cargo-vet,cargo-machete
 
@@ -683,7 +683,7 @@ jobs:
       # Exercise the same suite natively on Windows in the merge queue so the
       # class is caught before merge. Mirrors the ubuntu `tests` job's
       # invocation; `#[ignore]`d live-MFT tests still skip.
-      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest
       - run: cargo nextest run --workspace --all-features --lib --tests --profile ci --locked
