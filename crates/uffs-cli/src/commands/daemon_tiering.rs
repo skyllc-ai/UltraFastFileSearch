@@ -377,7 +377,7 @@ fn format_bytes(bytes: u64) -> String {
 /// Used for the `LAST QUERY` column in [`daemon_status_drives`].  A
 /// clock-read failure falls back to `"?"` so the operator always sees
 /// *something* rather than a panic or a raw millisecond value.
-fn format_ms_ago(unix_ms: i64) -> String {
+pub(crate) fn format_ms_ago(unix_ms: i64) -> String {
     let now_ms: i64 = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()

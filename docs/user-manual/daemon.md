@@ -394,6 +394,19 @@ The health glyph is colour-coded on a terminal (green `●` running, yellow
 `◐` loading/refreshing); colour is dropped automatically when the output is
 piped or `NO_COLOR` is set.
 
+Once a client has asked the daemon to refresh and the refresh has finished,
+the view gains a `Refresh` line that says how it ended: when, which drives
+were read again, which were left alone because the daemon did not hold them
+in memory, and which failed. Each failed drive gets a line with the reason:
+
+```
+  Refresh:     3m ago · reloaded C:, D: · skipped E: (not in memory) · failed F:
+               F: <why the drive could not be read>
+```
+
+The line stays until the next refresh finishes or the daemon is restarted.
+`--json` carries the same report as `status.last_refresh`.
+
 ### `uffs --daemon status -v` (long view)
 
 `-v` / `--verbose` expands every section, including the performance counters

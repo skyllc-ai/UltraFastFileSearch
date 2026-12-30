@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `just manual` builds the three forms into `dist/manual/` (`just manual v0.6.49` for a tag); `just manual-html` builds the page alone and needs no browser; `just manual-pdf` is kept. `scripts/docs/build_manual.py` takes `--html`, `--pdf` and `--epub`
 - client: `protocol::ERR_REFRESH_BUSY` (`-7`), the code a `refresh` is refused with while another one runs.
 - mft: `usn::JournalCheckpoint`, the journal position to store with an MFT snapshot, taken before the read.
+- cli: `uffs --daemon status` and `uffs --status -v` show how the last refresh ended, in a `Refresh` line: when it finished, the drives read again, the drives skipped and the drives that failed, each failed drive with its reason on a line of its own. The report was in `--json` only.
 - client: `StatusResponse::last_refresh` (`RefreshReport`, `RefreshFailure`) carries the outcome of the last refresh. It is absent until one has finished and from older daemons. **Code that builds a `StatusResponse` by struct literal must add the field**; reading one is unaffected.
 - core: `uffs_core::compact::reload_drive(source, no_cache)` reads a drive's source again whatever the caches hold. `refresh_drive` uses it, so it now does what its name says.
 

@@ -4,7 +4,8 @@
 //! `uffs --daemon status` — the read-only daemon status display.
 //!
 //! One unified view with three levels of detail:
-//! * **short** (default) — health glyph, version, uptime, drives, query rate.
+//! * **short** (default) — health glyph, version, uptime, drives, how the last
+//!   refresh ended, query rate.
 //! * **long** (`-v` / `--verbose`) — adds build fingerprint, elevation / broker
 //!   mode, live-update loops, memory tiers, filesystem paths, the full
 //!   per-drive memory breakdown, and performance counters (the former `--daemon
@@ -24,6 +25,10 @@ use uffs_client::protocol::response::{
 };
 use uffs_mft::platform::{PhysicalDrive, physical_drives};
 use uffs_statusfmt::{Glyph, Palette, field, header, section, status_row};
+
+mod refresh;
+
+pub(crate) use refresh::print_last_refresh;
 
 /// One mebibyte, for the `bytes → MB` display conversions.
 const MIB: u64 = 1024 * 1024;
@@ -125,6 +130,7 @@ fn render_human(
         field(palette, "Uptime", &fmt_secs(status.uptime_secs), width)
     );
     print_drive_headline(palette, drives, width);
+    print_last_refresh(palette, status, width);
     if let Some(counters) = perf {
         print_query_headline(palette, counters, width);
     }

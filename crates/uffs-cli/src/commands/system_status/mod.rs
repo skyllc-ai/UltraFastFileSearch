@@ -20,7 +20,7 @@ use uffs_client::connect_sync::UffsClientSync;
 use uffs_client::protocol::response::{DriveInfo, ShardTier, StatsResponse, StatusResponse};
 use uffs_statusfmt::{Glyph, Palette, field, header, section, status_row};
 
-use crate::commands::daemon_status::health;
+use crate::commands::daemon_status::{health, print_last_refresh};
 
 /// Short pipe-probe budget for the status line (ms).
 const BROKER_PIPE_PROBE_MS: u32 = 1_000;
@@ -283,6 +283,7 @@ fn print_daemon_verbose(palette: Palette, status: &StatusResponse) {
     {
         println!("{}", field(palette, "Data dir", &paths.data_dir, width));
     }
+    print_last_refresh(palette, status, width);
 }
 
 // ── Access Broker (human) ────────────────────────────────────────────────────
