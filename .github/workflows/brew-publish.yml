@@ -52,9 +52,9 @@ permissions:
 jobs:
   publish:
     name: Update the tap formula
-    # ubuntu-22.04, not -latest: the step below calls the Homebrew the
+    # ubuntu-26.04, not -latest: the step below calls the Homebrew the
     # image carries by its path, which a new image may move.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     # Never run from forks — only the canonical repo holds the tap token.
     if: vars.LANE_BREW == 'true' && github.repository_owner == 'skyllc-ai'

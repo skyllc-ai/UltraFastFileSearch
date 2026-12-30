@@ -28,7 +28,7 @@
 //!
 //! ### 2. Official releases (`.github/workflows/release.yml`)
 //! Tag-triggered clean-room builds.  Each target is built natively on its
-//! own GitHub-hosted runner (windows-latest, macos-latest, ubuntu-22.04)
+//! own GitHub-hosted runner (windows-latest, macos-latest, ubuntu-26.04)
 //! with stable CPU baselines (`x86-64-v3` / `apple-m1`) and the full
 //! `[profile.release]` (LTO=fat, codegen-units=1, strip=symbols).  These
 //! are the authoritative binaries users download from GitHub Releases.

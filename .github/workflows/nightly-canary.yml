@@ -91,7 +91,7 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: ubuntu-22.04
+            runner: ubuntu-26.04
           - os: windows
             runner: windows-latest
           - os: macos

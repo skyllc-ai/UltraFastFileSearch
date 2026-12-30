@@ -72,7 +72,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   classify:
     name: Classify changes
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 3
     outputs:
       rust:      ${{ steps.f.outputs.rust }}
@@ -180,7 +180,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   file-size:
     name: File size policy
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -199,7 +199,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   gates-drift:
     name: Gates manifest drift
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,7 +217,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   hooks-drift:
     name: Hook codegen drift
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,7 +243,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   workflow-drift:
     name: Workflow structural drift
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -267,7 +267,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   fast-drift:
     name: Pre-commit hook codegen drift
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -294,7 +294,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   manifest-drift:
     name: Manifest inheritance drift
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.dep == 'true'
     timeout-minutes: 5
@@ -315,7 +315,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   fmt:
     name: Format check
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.rust == 'true'
     timeout-minutes: 5
@@ -346,7 +346,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   sanity:
     name: Sanity (cargo check + vet)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 20
@@ -388,7 +388,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   clippy:
     name: Clippy
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, sanity]
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
@@ -420,7 +420,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   clippy-no-default:
     name: Clippy (--no-default-features)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, sanity]
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
@@ -450,7 +450,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   docs:
     name: Rustdoc + doctests
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, sanity]
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
@@ -483,7 +483,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   test-build:
     name: Test build
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, sanity]
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
@@ -522,7 +522,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   tests:
     name: Tests
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: [classify, test-build]
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
@@ -566,7 +566,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   security:
     name: Security (deny + vet)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     needs: classify
     if: needs.classify.outputs.code == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 20
@@ -702,7 +702,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   required:
     name: PR Fast CI / required
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     if: always()
     needs:
       - classify

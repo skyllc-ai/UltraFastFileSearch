@@ -98,7 +98,7 @@ concurrency:
 jobs:
   notify:
     name: Open / update tracking issue for genuine failure
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     # Filter on:
     #   * fork PRs: their `workflow_run` events land in the base
     #     repo but with `head_repository != repository` and we

@@ -359,7 +359,7 @@ jobs:
         include:
           # Timeouts are sized for a COLD build (empty rust-cache).
           # LTO=fat + codegen-units=1 + Polars-heavy workspace is slow on
-          # 2-core GitHub-hosted runners — especially ubuntu-22.04.  Warm
+          # 2-core GitHub-hosted runners.  Warm
           # subsequent runs are roughly 1/3 of these numbers.
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -381,7 +381,7 @@ jobs:
           # allocator is irrelevant. Built via cargo-zigbuild (zig supplies the
           # C cross-toolchain + static link cleanly, incl. the mimalloc C dep).
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-22.04
+            os: ubuntu-26.04
             artifact-name: uffs-linux-x64
             binary-suffix: ""
             rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-Wl,--gc-sections"
@@ -397,7 +397,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Polars + ring + LTO=fat combined consume significant disk on
-          # ubuntu-22.04's default 14GB free budget.  Reclaim ~20GB from
+          # the Ubuntu runner's free disk (14 GB by default).  Reclaim ~20GB from
           # preinstalled SDKs we do not use for a release build.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           sudo rm -rf /usr/local/share/boost /usr/local/graalvm

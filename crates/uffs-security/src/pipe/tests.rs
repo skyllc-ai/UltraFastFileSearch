@@ -106,7 +106,7 @@ fn fnv1a_known_vector() {
     //
     // The previous hardcoded `0x8584_8993_3606_5430` was stale: this
     // test is inside a `#![cfg(windows)]` module, `pr-fast.yml`'s
-    // `Tests` job runs on `ubuntu-22.04`, and `Windows compile check`
+    // `Tests` job runs on Linux, and `Windows compile check`
     // is compile-only — so the assertion had NEVER executed in CI
     // before `preview-artifacts.yml`'s `smoke-windows` job (first
     // ran 2026-04-24, PR #52 run 24873800282).  See tracking issue
