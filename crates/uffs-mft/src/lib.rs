@@ -365,6 +365,6 @@ pub use reader::{
 };
 // Re-export USN Journal types
 pub use usn::{
-    ChangeType, FileChange, UsnJournalInfo, UsnRecord, aggregate_changes, query_usn_journal,
-    read_usn_journal, reason,
+    ChangeType, FileChange, JournalCheckpoint, UsnJournalInfo, UsnRecord, aggregate_changes,
+    query_usn_journal, read_usn_journal, reason,
 };

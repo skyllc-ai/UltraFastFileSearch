@@ -280,21 +280,18 @@ impl MftReader {
     )]
     async fn read_and_cache_index(&self) -> Result<crate::index::MftIndex> {
         use crate::platform::VolumeHandle;
-        use crate::usn::query_usn_journal;
+        use crate::usn::JournalCheckpoint;
 
         let drive = self.volume;
         tracing::debug!(drive = %drive, "[TRIP] reader::read_and_cache_index ENTER");
+        let checkpoint =
+            JournalCheckpoint::before_read(drive).unwrap_or(JournalCheckpoint::NO_JOURNAL);
         let index = self.read_all_index().await?;
         tracing::debug!(drive = %drive, records = index.len(), "[TRIP] reader::read_and_cache_index -> read_all_index done");
 
         // Get volume info for caching (quick syscalls).
         let volume_serial =
             VolumeHandle::open(drive).map_or(0, |handle| handle.volume_data().volume_serial_number);
-
-        let (usn_journal_id, next_usn) = query_usn_journal(drive)
-            .map_or((0, crate::usn::Usn::ZERO), |info| {
-                (info.journal_id, info.next_usn)
-            });
 
         // Delegate to the single save_to_cache() implementation.
         // This handles: serialize → zstd → AES-256-GCM → atomic_write,
@@ -303,9 +300,13 @@ impl MftReader {
         // This is the cold path (no cache exists) — serialize+compress is
         // CPU-bound (~1-2s) but we must complete it before returning so the
         // cache is guaranteed to exist for subsequent runs.
-        if let Err(err) =
-            crate::cache::save_to_cache(&index, drive, volume_serial, usn_journal_id, next_usn)
-        {
+        if let Err(err) = crate::cache::save_to_cache(
+            &index,
+            drive,
+            volume_serial,
+            checkpoint.journal_id,
+            checkpoint.next_usn,
+        ) {
             tracing::warn!(drive = %drive, error = %err, "⚠️ Failed to save cache (non-fatal)");
         }
 

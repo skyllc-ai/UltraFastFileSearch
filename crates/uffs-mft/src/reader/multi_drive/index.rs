@@ -18,7 +18,7 @@ use crate::reader::usn_apply::{
     classify_without_journal, persist_usn_checkpoint, rebuild_derived_after_usn,
 };
 use crate::reader::{MftProgress, MftReader};
-use crate::usn::{aggregate_changes, query_usn_journal, read_usn_journal};
+use crate::usn::{JournalCheckpoint, aggregate_changes, query_usn_journal, read_usn_journal};
 
 impl MultiDriveMftReader {
     /// Read MFTs from all drives concurrently into lean `MftIndex` structures.
@@ -257,18 +257,21 @@ impl MultiDriveMftReader {
     /// Synchronous implementation of `read_and_cache_single_drive`.
     fn read_and_cache_single_drive_sync(drive: crate::platform::DriveLetter) -> Result<MftIndex> {
         let reader = MftReader::open(drive)?;
+        let checkpoint =
+            JournalCheckpoint::before_read(drive).unwrap_or(JournalCheckpoint::NO_JOURNAL);
         let index = reader.read_all_index_sync()?;
 
         let handle = VolumeHandle::open(drive)?;
         let volume_data = handle.volume_data();
         let volume_serial = volume_data.volume_serial_number;
 
-        let (usn_journal_id, next_usn) = query_usn_journal(drive)
-            .map_or((0, crate::usn::Usn::ZERO), |info| {
-                (info.journal_id, info.next_usn)
-            });
-
-        if let Err(error) = save_to_cache(&index, drive, volume_serial, usn_journal_id, next_usn) {
+        if let Err(error) = save_to_cache(
+            &index,
+            drive,
+            volume_serial,
+            checkpoint.journal_id,
+            checkpoint.next_usn,
+        ) {
             info!(drive = %drive, error = %error, "⚠️ Failed to save to cache");
         } else {
             info!(drive = %drive, records = index.len(), "💾 Saved to cache");

@@ -109,8 +109,10 @@ fn load_cached_dataframe(
 fn build_fresh_dataframe(
     drive: crate::platform::DriveLetter,
 ) -> crate::Result<uffs_polars::DataFrame> {
+    let checkpoint = crate::usn::JournalCheckpoint::before_read(drive)
+        .unwrap_or(crate::usn::JournalCheckpoint::NO_JOURNAL);
     let index = read_fresh_index(drive)?;
-    spawn_cache_save(drive, &index)?;
+    spawn_cache_save(drive, &index, checkpoint)?;
 
     tracing::debug!(
         drive = %drive,
@@ -141,8 +143,9 @@ fn read_fresh_index(drive: crate::platform::DriveLetter) -> crate::Result<crate:
     Ok(index)
 }
 
-/// Pull volume / USN-journal metadata for `drive` and hand the index off
-/// to the background cache writer.  `VolumeHandle` failures propagate to
+/// Pull the volume metadata for `drive` and hand the index off to the
+/// background cache writer, with the journal position the caller took
+/// before it read the index.  `VolumeHandle` failures propagate to
 /// the caller (matching pre-refactor semantics); cache-save failures are
 /// logged at warn so the surrounding [`build_fresh_dataframe`] flow can
 /// still hand the freshly-built [`uffs_polars::DataFrame`] back to the user.
@@ -150,20 +153,20 @@ fn read_fresh_index(drive: crate::platform::DriveLetter) -> crate::Result<crate:
 fn spawn_cache_save(
     drive: crate::platform::DriveLetter,
     index: &crate::index::MftIndex,
+    checkpoint: crate::usn::JournalCheckpoint,
 ) -> crate::Result<()> {
     use crate::VolumeHandle;
-    use crate::usn::query_usn_journal;
 
     let handle = VolumeHandle::open(drive)?;
     let volume_serial = handle.volume_data().volume_serial_number;
-    let (usn_journal_id, next_usn) = query_usn_journal(drive)
-        .map_or((0, crate::usn::Usn::ZERO), |info| {
-            (info.journal_id, info.next_usn)
-        });
 
-    if let Err(err) =
-        save_to_cache_background(index, drive, volume_serial, usn_journal_id, next_usn)
-    {
+    if let Err(err) = save_to_cache_background(
+        index,
+        drive,
+        volume_serial,
+        checkpoint.journal_id,
+        checkpoint.next_usn,
+    ) {
         tracing::warn!(drive = %drive, error = %err, "Failed to start cache save");
     }
     Ok(())

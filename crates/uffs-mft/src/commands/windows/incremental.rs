@@ -49,7 +49,7 @@ pub(crate) async fn cmd_index_save(
 ) -> Result<()> {
     use std::time::Instant;
 
-    use uffs_mft::usn::query_usn_journal;
+    use uffs_mft::usn::JournalCheckpoint;
     use uffs_mft::{MftReader, VolumeHandle};
 
     println!("📦 Building and saving index for {drive}:...");
@@ -59,6 +59,8 @@ pub(crate) async fn cmd_index_save(
 
     // Build the index
     let reader = MftReader::open(drive)?;
+    // Before the read, not after: see `JournalCheckpoint`.
+    let checkpoint = JournalCheckpoint::before_read(drive);
     let index = reader.read_all_index().await?;
 
     let build_time = start.elapsed();
@@ -73,13 +75,13 @@ pub(crate) async fn cmd_index_save(
     let volume_data = handle.volume_data();
     let volume_serial = volume_data.volume_serial_number;
 
-    let (usn_journal_id, next_usn) = query_usn_journal(drive).map_or_else(
-        |_| {
-            println!("⚠️  USN Journal not available, saving without checkpoint");
-            (0, uffs_mft::usn::Usn::ZERO)
-        },
-        |info| (info.journal_id, info.next_usn),
-    );
+    let JournalCheckpoint {
+        journal_id: usn_journal_id,
+        next_usn,
+    } = checkpoint.unwrap_or_else(|| {
+        println!("⚠️  USN Journal not available, saving without checkpoint");
+        JournalCheckpoint::NO_JOURNAL
+    });
 
     // Save to file
     let save_start = Instant::now();
@@ -221,7 +223,7 @@ pub(crate) async fn cmd_cache_get(
     use uffs_mft::cache::{
         CacheStatus, FreshCache, INDEX_TTL_SECONDS, check_cache_status, save_to_cache,
     };
-    use uffs_mft::usn::query_usn_journal;
+    use uffs_mft::usn::JournalCheckpoint;
     use uffs_mft::{MftReader, VolumeHandle};
 
     let ttl_seconds = ttl.unwrap_or(INDEX_TTL_SECONDS);
@@ -271,6 +273,8 @@ pub(crate) async fn cmd_cache_get(
 
     let start = Instant::now();
     let reader = MftReader::open(drive)?;
+    // Before the read, not after: see `JournalCheckpoint`.
+    let checkpoint = JournalCheckpoint::before_read(drive);
     let index = reader.read_all_index().await?;
     let build_time = start.elapsed();
 
@@ -285,13 +289,13 @@ pub(crate) async fn cmd_cache_get(
     let volume_data = handle.volume_data();
     let volume_serial = volume_data.volume_serial_number;
 
-    let (usn_journal_id, next_usn) = query_usn_journal(drive).map_or_else(
-        |_| {
-            println!("⚠️  USN Journal not available");
-            (0, uffs_mft::usn::Usn::ZERO)
-        },
-        |info| (info.journal_id, info.next_usn),
-    );
+    let JournalCheckpoint {
+        journal_id: usn_journal_id,
+        next_usn,
+    } = checkpoint.unwrap_or_else(|| {
+        println!("⚠️  USN Journal not available");
+        JournalCheckpoint::NO_JOURNAL
+    });
 
     // Save to cache
     let cache_path = save_to_cache(&index, drive, volume_serial, usn_journal_id, next_usn)?;
@@ -564,7 +568,7 @@ async fn do_full_index_build(drive: uffs_mft::platform::DriveLetter) -> Result<(
     use std::time::Instant;
 
     use uffs_mft::cache::save_to_cache;
-    use uffs_mft::usn::query_usn_journal;
+    use uffs_mft::usn::JournalCheckpoint;
     use uffs_mft::{MftReader, VolumeHandle};
 
     let start = Instant::now();
@@ -573,6 +577,8 @@ async fn do_full_index_build(drive: uffs_mft::platform::DriveLetter) -> Result<(
     println!("🔨 Building full index for {drive}:...");
 
     let reader = MftReader::open(drive)?;
+    // Before the read, not after: see `JournalCheckpoint`.
+    let checkpoint = JournalCheckpoint::before_read(drive);
     let index = reader.read_all_index().await?;
     let build_time = start.elapsed();
 
@@ -587,13 +593,13 @@ async fn do_full_index_build(drive: uffs_mft::platform::DriveLetter) -> Result<(
     let volume_data = handle.volume_data();
     let volume_serial = volume_data.volume_serial_number;
 
-    let (usn_journal_id, next_usn) = query_usn_journal(drive).map_or_else(
-        |_| {
-            println!("⚠️  USN Journal not available");
-            (0, uffs_mft::usn::Usn::ZERO)
-        },
-        |info| (info.journal_id, info.next_usn),
-    );
+    let JournalCheckpoint {
+        journal_id: usn_journal_id,
+        next_usn,
+    } = checkpoint.unwrap_or_else(|| {
+        println!("⚠️  USN Journal not available");
+        JournalCheckpoint::NO_JOURNAL
+    });
 
     // Save to cache
     let cache_path = save_to_cache(&index, drive, volume_serial, usn_journal_id, next_usn)?;

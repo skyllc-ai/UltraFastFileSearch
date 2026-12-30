@@ -127,6 +127,51 @@ impl fmt::Display for Usn {
     }
 }
 
+/// Where a volume's USN journal stood when a read of its MFT began: the
+/// position a later run replays the journal from to bring that snapshot up
+/// to date.
+///
+/// Take it **before** the read ([`Self::before_read`]), never after. A read
+/// takes seconds, and a file that changes while it runs, in a part of the
+/// MFT the read has already passed, is in the journal after the earlier
+/// position and nowhere in the snapshot. A position taken after the read
+/// lies beyond that change, so every later replay skips it for as long as
+/// the snapshot is served. Replaying a change the read did see costs one
+/// targeted record read and alters nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JournalCheckpoint {
+    /// The journal instance the position belongs to.
+    pub journal_id: u64,
+    /// The first USN the snapshot may not contain.
+    pub next_usn: Usn,
+}
+
+impl JournalCheckpoint {
+    /// Stored with a snapshot of a volume whose journal could not be
+    /// queried: there is no position to replay from.
+    pub const NO_JOURNAL: Self = Self {
+        journal_id: 0,
+        next_usn: Usn::ZERO,
+    };
+
+    /// Where `drive`'s journal stands now, for a read that is about to
+    /// start. `None` when the journal cannot be queried: the volume has
+    /// none, access is denied, or this is not Windows.
+    #[must_use]
+    pub fn before_read(drive: crate::platform::DriveLetter) -> Option<Self> {
+        query_usn_journal(drive).ok().map(|info| Self::from(&info))
+    }
+}
+
+impl From<&UsnJournalInfo> for JournalCheckpoint {
+    fn from(info: &UsnJournalInfo) -> Self {
+        Self {
+            journal_id: info.journal_id,
+            next_usn: info.next_usn,
+        }
+    }
+}
+
 /// USN Journal information returned by `FSCTL_QUERY_USN_JOURNAL`.
 #[derive(Debug, Clone)]
 pub struct UsnJournalInfo {
@@ -506,7 +551,9 @@ mod tests {
     // lands on the same masked FRS in one poll window — and the net result
     // must reflect the LAST event, not both. These pin that.
 
-    use super::{ChangeType, UsnRecord, aggregate_changes, reason};
+    use super::{
+        ChangeType, JournalCheckpoint, UsnJournalInfo, UsnRecord, aggregate_changes, reason,
+    };
     use crate::frs::{Frs, ParentFrs};
 
     /// Build a minimal `UsnRecord` for a given FRS, reason mask, and name.
@@ -582,5 +629,38 @@ mod tests {
                 .get(&Frs::new(20))
                 .is_some_and(|chg| chg.deleted && !chg.created)
         );
+    }
+
+    /// A checkpoint is the journal's id and the next USN it will assign:
+    /// the two things a later replay starts from.
+    #[test]
+    fn a_checkpoint_is_where_the_journal_stands() {
+        let info = UsnJournalInfo {
+            journal_id: 0x01D9_ABCD_0000_0001,
+            first_usn: Usn::new(4_096),
+            next_usn: Usn::new(1_048_576),
+            lowest_valid_usn: Usn::ZERO,
+            max_usn: Usn::new(i64::MAX),
+            max_size: 33_554_432,
+            allocation_delta: 8_388_608,
+        };
+        assert_eq!(JournalCheckpoint::from(&info), JournalCheckpoint {
+            journal_id: 0x01D9_ABCD_0000_0001,
+            next_usn: Usn::new(1_048_576),
+        });
+    }
+
+    /// Where no journal can be queried there is no checkpoint, and a
+    /// snapshot is stored with the "no journal" position, which a later run
+    /// reads as "nothing to replay from".
+    #[cfg(not(windows))]
+    #[test]
+    fn there_is_no_checkpoint_without_a_journal() {
+        assert_eq!(
+            JournalCheckpoint::before_read(crate::platform::DriveLetter::C),
+            None
+        );
+        assert_eq!(JournalCheckpoint::NO_JOURNAL.journal_id, 0);
+        assert_eq!(JournalCheckpoint::NO_JOURNAL.next_usn, Usn::ZERO);
     }
 }
