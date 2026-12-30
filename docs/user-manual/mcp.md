@@ -368,7 +368,7 @@ not stop the daemon.
 
 ```
 $ uffs --mcp status
-uffs-mcp v0.6.47
+uffs-mcp v0.6.49
 
 MCP server:    running (PID 89234)
   Transport:   http:127.0.0.1:8080
@@ -422,7 +422,7 @@ $ curl http://127.0.0.1:8080/status
   "status": "running",
   "uptime_secs": 3421,
   "auth_enabled": false,
-  "version": "0.6.47",
+  "version": "0.6.49",
   "mcp_stats": {
     "tool_calls": 847,
     "tool_errors": 3,

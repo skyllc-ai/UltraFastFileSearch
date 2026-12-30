@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.49] - 2026-12-29
+
 ### Added
 
 - mft: `VolumeHandle::read_runs(runs, size)` reads the clusters of a run list from an open volume and returns exactly `size` bytes: sparse runs read as zeroes, runs past `size` are not read. Each read carries its own offset, so it works on a handle from the Access Broker and on one opened by device path alike; a caller no longer needs `raw_handle()` and a seek for it. A negative cluster number, a cluster size of zero and a length that overflows are `InvalidData` errors. A hole in a run list is the run `DataRun::is_sparse()` marks (cluster number zero), not the `-1` that marks a hole in a retrieval-pointer extent (`MftExtent`): a reader that tests `lcn < 0` on a run list takes a hole for cluster 0 and reads the boot sector
@@ -31,8 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - security: `create_new_secure_file` returns the file open for reading and writing, so it can be filled through a memory map
 - mft: one implementation of the multi-sector fixup. `parse::apply_fixup` is `ntfs::apply_usa_fixup` behind the `FILE` magic check, and what a `false` leaves behind is defined: the buffer untouched when the update sequence array is unusable (fewer than two entries, outside the record, or reaching the end of the first sector), every sector end restored when a sector is torn. It used to stop at the first torn sector with the earlier ones restored and the later ones not. `apply_fixup` is `#[must_use]`; the three places that dropped its answer (the `$UpCase` read, the metafile record read and the `$MFT` extent read) now handle a damaged record. **Breaking for library users:** `fixup_file_record`, a second copy of `apply_fixup`, is removed
 - ci: no Dependabot pull request merges on its own any more. The `dependabot-auto-merge` workflow is removed: it queued every patch-level bump by itself, one full CI run each, and on the day v0.6.48 shipped it queued a bump of the publish action while that release's publish step was still to run. Bot pull requests are read and folded into the next release batch
-- ci: `taiki-e/install-action` 2.91.10 and `release-plz/action` 0.5.150 (Dependabot #656), both pins checked against the upstream tags
-- ci: `taiki-e/install-action` 2.91.13, the pin checked against the upstream tag
+- ci: `taiki-e/install-action` 2.91.13 and `release-plz/action` 0.5.150 (Dependabot #656 with install-action 2.91.10, then the three patch releases since), both pins checked against the upstream tags
 - ci: every Linux job runs on the `ubuntu-26.04` runner image. Thirty-two jobs were pinned to `ubuntu-22.04`; the jobs on `ubuntu-latest` already ran on 26.04. The image brings gcc 15, Python 3.14, bash 5.3 and jq 1.8. The preview build no longer depends on `llvm-rc` being on the image: 26.04's `clang` only recommends the package that holds it, and the step installs `llvm` when the tool is missing
 - release: the static Linux build uses zig 0.17.1 and cargo-zigbuild 0.25.1 (were 0.14.1 and 0.22.3). zig goes into a Python environment of its own instead of the runner user's packages, which Ubuntu's Python refuses since 24.04 unless the image overrides it, and the `zig` launcher is a script with an interpreter line, so that cargo-zigbuild starts it directly. zig 0.16 could not assemble `psm` and `blake3`, which held the pin; 0.17.1 builds all 24 programs, and each answered `--version` on Ubuntu 26.04. `just install-dev-tools` installs the same zig
 - dev: `just toolchain-sync` builds the static Linux target (`x86_64-unknown-linux-musl`), which the release ships, next to the GNU target CI tests, before it accepts a newer nightly. It built the GNU target alone
@@ -3051,7 +3052,8 @@ thin clients over a unified `uffsd` process.
 ### Fixed
 - Various MFT parsing edge cases
 
-[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.48...HEAD
+[Unreleased]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.49...HEAD
+[0.6.49]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.48...v0.6.49
 [0.6.48]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.47...v0.6.48
 [0.6.47]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.46...v0.6.47
 [0.6.46]: https://github.com/skyllc-ai/UltraFastFileSearch/compare/v0.6.45...v0.6.46

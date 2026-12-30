@@ -333,7 +333,7 @@ The short view is a one-glance health summary:
 $ uffs --daemon status
 ═══ UFFS Daemon ═══
 ● running  PID 72558
-  Version:  0.6.47
+  Version:  0.6.49
   Uptime:   2m 25s
   Drives:   7 loaded · 25,846,853 records
   Queries:  2 (avg 1.19ms, 0.0/s)
@@ -353,7 +353,7 @@ in here):
 $ uffs --daemon status -v
 ═══ UFFS Daemon ═══
 ● running  PID 52044
-  Version:     0.6.47
+  Version:     0.6.49
   Uptime:      10 m   20 s
   Drives:      7 loaded · 24,897,476 records
   Queries:     0
