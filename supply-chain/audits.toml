@@ -3160,6 +3160,18 @@ start = "2026-11-02"
 end = "2027-12-29"
 notes = "Publisher trust: bytecode-alliance already trust(s) github:BurntSushi/jiff."
 
+[[trusted.jiff-tzdb]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:BurntSushi/jiff"
+start = "2026-11-14"
+end = "2027-12-30"
+
+[[trusted.jiff-tzdb-platform]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:BurntSushi/jiff"
+start = "2026-11-15"
+end = "2027-12-30"
+
 [[trusted.js-sys]]
 criteria = "safe-to-deploy"
 user-id = 1
