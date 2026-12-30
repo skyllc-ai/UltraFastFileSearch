@@ -162,14 +162,16 @@ lint-ci-windows:
 # x86_64 ELF objects from a macOS host — no Docker, no Linux VM, no
 # separate cross-toolchain install.
 #
-# Pinned to `zig 0.14.1`.  Homebrew's `zig` formula tracks latest
-# (currently 0.16.x), which has unrelated incompat issues with `psm`
-# and `blake3` x86_64 hand-written SIMD assembly that are not worth
-# working around at this layer.  `just install-dev-tools` installs
-# 0.14.1 from the official ziglang.org tarball into `~/.local/zig/`
-# and symlinks it into `~/.cargo/bin/`.
+# Pinned to `zig 0.17.1`, the release the static Linux build in
+# `release.yml` uses (the pin is recorded in `scripts/ci/gates.toml`).
+# Homebrew's `zig` formula tracks the newest release, which can be one
+# this workspace has not been built with yet: zig 0.16.x could not
+# assemble `psm` and `blake3` for x86_64, and the pin stayed at 0.14.1
+# until 0.17.1 built both (2026-12-29).  `just install-dev-tools`
+# installs the pinned release from the official ziglang.org tarball
+# into `~/.local/zig/` and symlinks it into `~/.cargo/bin/`.
 #
-# Requires: `zig 0.14.1` and `cargo-zigbuild` (both installed by
+# Requires: `zig 0.17.1` and `cargo-zigbuild` (both installed by
 # `just install-dev-tools` on macOS hosts).
 lint-ci-linux-zig:
     @printf "\033[0;34m🦎 Linux x86_64 clippy via cargo-zigbuild (native macOS → Linux)...\033[0m\n"
@@ -415,13 +417,13 @@ install-dev-tools:
     # for fast inner-loop checks.  The Docker `lint-ci-linux` path
     # remains authoritative; this is a dev-loop accelerator only.
     #
-    # zig is pinned to 0.14.1 (Homebrew's `zig` formula tracks latest,
-    # currently 0.16.x, which has incompat issues with `psm` and
-    # `blake3` x86_64 hand-written SIMD assembly that are not worth
-    # working around at this layer).  Install via the official
-    # ziglang.org tarball; symlink onto PATH via `~/.cargo/bin/zig`.
+    # zig is pinned to the release the static Linux build in
+    # `release.yml` uses (see the comment on `lint-ci-linux-zig`).
+    # Homebrew's `zig` formula tracks the newest release instead, so
+    # the pinned one is installed from the official ziglang.org
+    # tarball and symlinked onto PATH via `~/.cargo/bin/zig`.
     if [[ "$(uname -s)" == "Darwin" ]]; then
-        ZIG_PIN="0.14.1"
+        ZIG_PIN="0.17.1"
         ZIG_DIR="$HOME/.local/zig/${ZIG_PIN}"
         ZIG_LINK="$HOME/.cargo/bin/zig"
         ZIG_OK=0

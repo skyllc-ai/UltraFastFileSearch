@@ -507,13 +507,19 @@ jobs:
           # the static-musl build with locally (this workflow leg only runs at
           # release time, so it cannot drift-test itself — pin what is proven).
           rustup target add ${{ matrix.target }}
-          python3 -m pip install --user "ziglang==0.14.1"
-          # cargo-zigbuild finds zig via `python3 -m ziglang`; expose it on PATH
-          # as `zig` for good measure.
-          printf 'exec python3 -m ziglang "$@"\n' | sudo tee /usr/local/bin/zig >/dev/null
+          # The wheel goes into a virtual environment of its own.  Ubuntu's
+          # Python refuses `pip install --user` (PEP 668) since 24.04; the
+          # runner image lifts that with a setting it calls a workaround, and
+          # this step does not rest on it.
+          python3 -m venv "$RUNNER_TEMP/zig-venv"
+          "$RUNNER_TEMP/zig-venv/bin/python" -m pip install "ziglang==0.17.1"
+          # cargo-zigbuild runs `zig` from PATH: a script with an interpreter
+          # line, so that it starts from any program and not only from a shell.
+          printf '#!/bin/sh\nexec "%s" -m ziglang "$@"\n' "$RUNNER_TEMP/zig-venv/bin/python" \
+            | sudo tee /usr/local/bin/zig >/dev/null
           sudo chmod +x /usr/local/bin/zig
           zig version
-          cargo install --locked cargo-zigbuild@0.22.3
+          cargo install --locked cargo-zigbuild@0.25.1
           # No `cargo zigbuild --version` smoke here: `cargo zigbuild <args>`
           # forwards to the `zigbuild` subcommand, which has no `--version`
           # (it errors "unexpected argument '--version'"). The real proof is

@@ -52,8 +52,8 @@ docs = '\.md$'
 # and in the workflow(s) together; uffs-gen-workflow --check fails on
 # any workflow that pins a different version.
 [toolchain]
-ziglang = "0.14.1"
-cargo-zigbuild = "0.22.3"
+ziglang = "0.17.1"
+cargo-zigbuild = "0.25.1"
 
 # The RUSTFLAGS each build target carries (property 7), in matrix rows
 # and in jobs that name --target under a job-level RUSTFLAGS.

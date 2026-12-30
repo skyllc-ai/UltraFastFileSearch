@@ -88,7 +88,7 @@ The ultra-strict flag stack — `common_flags` / `prod_flags` / `test_flags` —
 As of Phase W5 of [`docs/architecture/windows-clippy-and-linux-cross-plan.md`](docs/architecture/windows-clippy-and-linux-cross-plan.md), `pr-fast.yml`'s `windows-lint` job runs strict `cargo clippy -- -D warnings` natively on `windows-latest` so both compile errors and lint regressions on `#[cfg(windows)]` paths surface at PR time.  Pre-push runs the cross-compiled equivalent (`just lint-ci-windows`, ~6 s warm) as an advisory local mirror; CI on `windows-latest` is authoritative.  Breakdown:
 
 - **Windows** — `cargo xwin clippy --workspace --all-targets --all-features --no-deps -- -D warnings` via `cargo-xwin` (provisions the MSVC SDK under `~/Library/Caches/xwin/`).  Runs in **~6 s warm** once the SDK is cached.  Wired into pre-push (advisory) and `pr-fast.yml::windows-lint` (authoritative native).
-- **Linux** — covered by CI's native `clippy` job on `ubuntu-26.04`.  Two local options for ad-hoc sweeps: **`just lint-ci-linux-zig`** (native macOS → Linux via `cargo-zigbuild`; ~50 s cold / sub-second warm; needs `zig 0.14.1` + `cargo-zigbuild` from `just install-dev-tools`) or **`just lint-ci-linux`** (Docker; mirrors CI's `rust:latest` image exactly; minutes-scale).  Neither runs at pre-push by default.  The zig version is pinned to **0.14.1** — Homebrew's `zig` formula tracks the latest release (currently 0.16.x) which has incompat issues with `psm` and `blake3` x86_64 hand-written SIMD assembly, so `install-dev-tools` downloads the tarball from `ziglang.org` instead.
+- **Linux** — covered by CI's native `clippy` job on `ubuntu-26.04`.  Two local options for ad-hoc sweeps: **`just lint-ci-linux-zig`** (native macOS → Linux via `cargo-zigbuild`; ~50 s cold / sub-second warm; needs `zig 0.17.1` + `cargo-zigbuild` from `just install-dev-tools`) or **`just lint-ci-linux`** (Docker; mirrors CI's `rust:latest` image exactly; minutes-scale).  Neither runs at pre-push by default.  The zig version is pinned to **0.17.1**, the release the static Linux build in `release.yml` uses — Homebrew's `zig` formula tracks the newest release, which may be one this workspace has not been built with (0.16.x could not assemble `psm` and `blake3` for x86_64), so `install-dev-tools` downloads the pinned tarball from `ziglang.org` instead.
 - **macOS / native host** — covered by the three native clippy passes (`lint-ci` / `lint-prod` / `lint-tests`) at both pre-commit and pre-push.
 
 For a full sweep across all three targets, run `just check-all-targets` (native + xwin + zigbuild-or-Docker Linux).  The recipe prefers zigbuild when `zig` is on `PATH`, falls back to Docker, and soft-skips when neither is available.
@@ -98,7 +98,7 @@ For a full sweep across all three targets, run `just check-all-targets` (native 
 ```bash
 just install-hooks         # sets core.hooksPath → scripts/hooks/
 just install-dev-tools     # installs typos-cli + taplo-cli + cargo-xwin + x86_64-pc-windows-msvc target;
-                           # on macOS hosts also installs zig 0.14.1 (from ziglang.org — NOT brew) +
+                           # on macOS hosts also installs zig 0.17.1 (from ziglang.org — NOT brew) +
                            # cargo-zigbuild + x86_64-unknown-linux-gnu target;
                            # prints pipx hint for `reuse`
 ```
