@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - watchdog: `uffs-watchdog --version` prints the version, as every other UFFS program does, and any other argument is refused with a message that says what the program is for. It ignored its arguments: `uffs-watchdog --version` or `--help` started a second supervisor, which ran beside the first until someone ended it. `uffs-watchdog.exe` carries the icon, the version information and the manifest of the other programs
+- client (Linux): the lookup of the local time offset does not name the C type `time_t` any more. The `libc` crate marks that name deprecated on musl, so the static Linux release build compiled with two warnings
 
 ## [0.6.48] - 2026-12-29
 
