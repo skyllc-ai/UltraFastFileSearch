@@ -1131,11 +1131,13 @@ uffs-mft -- parity`.
     components decode **verbatim** (Win32 stripping/remapping is above the FS,
     not in the MFT); valid Unicode is lossless; an unpaired surrogate becomes a
     **counted** U+FFFD (pins WI-4.1 until WI-4.4 lands).
-  - **Tier 2 (env-gated):** when `UFFS_PARITY_DATA_DIR` points at captured
-    `.iocp` + `cpp_<drive>.txt` artifacts, loads a drive offline via the
-    production `process_record` path and asserts UFFS enumerates **every**
-    file/dir path the C++ reference does. Skips cleanly in vanilla CI (corpus is
-    gitignored).
+  - **Tier 2 (`#[ignore]`d, needs the corpus):** with `UFFS_PARITY_DATA_DIR`
+    pointing at captured `.iocp` + `cpp_<drive>.txt` artifacts, loads a drive
+    offline via the production `process_record` path and asserts UFFS
+    enumerates **every** file/dir path the C++ reference does. The corpus is
+    gitignored, so the test is ignored in an ordinary run; asked for without
+    the corpus it fails. (Until 0.6.50 it returned early and counted as
+    passed.)
 - **Real divergences found and asserted (the test's whole point):** running
   Tier 2 against the live `drive_g` capture surfaced (1) a trailing-`\`
   directory-presentation difference (normalised away on both sides), (2) **ADS**
@@ -1148,9 +1150,9 @@ uffs-mft -- parity`.
   pathological-names step (trailing dot/space, reserved, max-length) created via
   the `\\?\` extended-length prefix so they land verbatim on disk; surrogate
   names are exercised at the decoder (Win32 string APIs reject them).
-- **Verify:** `cargo nextest run -p uffs-mft -- parity` (CI / skip mode) +
-  `UFFS_PARITY_DATA_DIR=<dir> cargo nextest run -p uffs-mft -- parity` (offline,
-  validated on the local corpus). Native clippy `--all-targets -D warnings` clean.
+- **Verify:** `cargo nextest run -p uffs-mft -- parity` (Tier 1, every run) +
+  `UFFS_PARITY_DATA_DIR=<dir> cargo nextest run -p uffs-mft --run-ignored only
+  -- parity` (Tier 2, offline, validated on the local corpus). Native clippy `--all-targets -D warnings` clean.
 
 ---
 

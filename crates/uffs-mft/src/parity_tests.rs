@@ -15,13 +15,16 @@
 //!   preserve them byte-for-byte. A future silent change to the decoder fails
 //!   these pins.
 //!
-//! - **Tier 2 (opt-in, real offline capture):** when `UFFS_PARITY_DATA_DIR`
-//!   points at a directory of captured `.iocp` MFT artifacts (the gitignored
-//!   local corpus, or the Windows trial-harness output), load a drive offline
-//!   and assert UFFS's enumerated path set matches the C++ golden
-//!   (`cpp_<drive>.txt`). This is the live bug-for-bug name-parity check; it
-//!   loads the same `process_record` path used in production and runs fully on
-//!   macOS against pre-captured data, so it is not Windows-gated.
+//! - **Tier 2 (`#[ignore]`d, real offline capture):** with
+//!   `UFFS_PARITY_DATA_DIR` pointing at a directory of captured `.iocp` MFT
+//!   artifacts (the gitignored local corpus, or the Windows trial-harness
+//!   output), load a drive offline and assert UFFS's enumerated path set
+//!   matches the C++ golden (`cpp_<drive>.txt`). This is the live bug-for-bug
+//!   name-parity check; it loads the same `process_record` path used in
+//!   production and runs fully on macOS against pre-captured data, so it is not
+//!   Windows-gated. The golden is not in the repository, so the test is ignored
+//!   in an ordinary run and fails when it is asked for without the corpus. It
+//!   used to return early and count as passed.
 
 #[cfg(test)]
 mod tier1_decoder_corpus {
@@ -132,9 +135,8 @@ mod tier2_offline_capture_parity {
     /// `<data_dir>/drive_<letter>/<LETTER>_mft.iocp` and
     /// `<data_dir>/drive_<letter>/cpp_<letter>.txt`.
     ///
-    /// Returns `None` (test skips) when the env var is unset or the chosen
-    /// drive's artifacts are absent — so vanilla CI without the gitignored
-    /// corpus passes cleanly.
+    /// `None` when the env var is unset or no drive under it has both
+    /// artifacts.
     fn locate_capture() -> Option<(PathBuf, PathBuf)> {
         let data_dir = PathBuf::from(std::env::var_os("UFFS_PARITY_DATA_DIR")?);
         // Prefer the smallest known drive (`g`) for speed; fall back to any
@@ -239,20 +241,18 @@ mod tier2_offline_capture_parity {
     }
 
     /// Load the offline capture and assert UFFS's path enumeration matches the
-    /// C++ golden. Skips cleanly when no corpus is configured.
+    /// C++ golden. Fails when no corpus is configured.
     ///
     /// Run locally with:
     /// `UFFS_PARITY_DATA_DIR=/Users/<you>/uffs_data cargo nextest run -p \
-    ///  uffs-mft -- parity`
+    ///  uffs-mft --run-ignored only -- parity`
     #[test]
+    #[ignore = "requires a capture and its C++ golden (set UFFS_PARITY_DATA_DIR)"]
     fn offline_enumeration_matches_cpp_golden() {
-        let Some((iocp, golden)) = locate_capture() else {
-            eprintln!(
-                "skipping Tier-2 parity: set UFFS_PARITY_DATA_DIR to a dir of \
-                 captured .iocp + cpp_*.txt artifacts to enable"
-            );
-            return;
-        };
+        let (iocp, golden) = locate_capture().expect(
+            "this test needs UFFS_PARITY_DATA_DIR to name a directory with \
+             drive_<letter>/<LETTER>_mft.iocp and drive_<letter>/cpp_<letter>.txt",
+        );
 
         let (want, want_ads) = golden_paths(&golden);
         let got = uffs_paths(&iocp);

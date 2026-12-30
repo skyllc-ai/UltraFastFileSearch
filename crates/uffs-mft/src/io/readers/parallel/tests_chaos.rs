@@ -406,9 +406,10 @@ mod chaos_integration_tests {
     ///   2. `UFFS_MFT_TEST_DIR` env var + `drive_d/D_mft.bin`
     ///   3. Fallback: `~/uffs_data/drive_d/D_mft.bin`
     ///
-    /// Returns `None` (and prints a skip message) if the resolved path
-    /// doesn't exist on disk.
-    fn resolve_mft_path() -> Option<std::path::PathBuf> {
+    /// The tests that call this are `#[ignore]`d and run only when asked
+    /// for. Asked for without the file, they fail here and say what is
+    /// missing: they used to print a note, return, and count as passed.
+    fn resolve_mft_path() -> std::path::PathBuf {
         use std::path::PathBuf;
 
         let path = std::env::var("UFFS_MFT_TEST_FILE").map_or_else(
@@ -426,15 +427,59 @@ mod chaos_integration_tests {
             PathBuf::from,
         );
 
-        if path.exists() {
-            Some(path)
-        } else {
-            eprintln!("⚠️  Offline MFT not found at: {}", path.display());
-            eprintln!(
-                "   Set UFFS_MFT_TEST_FILE=/path/to/file.bin or \
-                 UFFS_MFT_TEST_DIR=/path/to/data to override."
+        assert!(
+            path.exists(),
+            "this test needs an offline MFT and found none at {}; set \
+             UFFS_MFT_TEST_FILE=/path/to/file.bin or UFFS_MFT_TEST_DIR=/path/to/data",
+            path.display()
+        );
+        path
+    }
+
+    /// The capture of a small real volume that is checked in with the
+    /// repository (15,090 records).
+    fn checked_in_capture() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/drive_g/G_mft.bin")
+    }
+
+    /// The FRS of every record `strategy` yields for `mft_path`, sorted.
+    fn records_in_order(strategy: ChaosStrategy, mft_path: &Path) -> Vec<u64> {
+        // 1 MiB chunks: about twenty for the checked-in capture, enough for
+        // every strategy to move them around.
+        let index = ChaosMftReader::new(strategy, 1024 * 1024)
+            .read_with_chaos(mft_path, crate::platform::DriveLetter::G)
+            .expect("the capture parses");
+        let mut frs: Vec<u64> = index.records.iter().map(|rec| rec.frs.into()).collect();
+        frs.sort_unstable();
+        frs
+    }
+
+    /// Chunks of a live MFT read complete in any order. Whatever order
+    /// they are parsed in, the records must be the same ones.
+    ///
+    /// Runs in every test run, on the checked-in capture. The three tests
+    /// below ask the same of a multi-million-record volume and need a file
+    /// that is not in the repository.
+    #[test]
+    fn every_chunk_order_yields_the_same_records() {
+        let capture = checked_in_capture();
+        let sequential = records_in_order(ChaosStrategy::Sequential, &capture);
+        assert!(
+            sequential.len() > 10_000,
+            "the capture holds about fifteen thousand records, got {}",
+            sequential.len()
+        );
+        for strategy in [
+            ChaosStrategy::Random { seed: 42 },
+            ChaosStrategy::Random { seed: 7 },
+            ChaosStrategy::Reverse,
+            ChaosStrategy::Interleaved,
+        ] {
+            assert_eq!(
+                records_in_order(strategy, &capture),
+                sequential,
+                "{strategy:?} must yield the records sequential order yields"
             );
-            None
         }
     }
 
@@ -454,9 +499,7 @@ mod chaos_integration_tests {
         // Initialize logging for diagnostics
         init_test_logging();
 
-        let Some(mft_path) = resolve_mft_path() else {
-            return;
-        };
+        let mft_path = resolve_mft_path();
 
         println!("\n═══════════════════════════════════════════════════════");
         println!("     CHAOS-ORDER SHA256 VALIDATION TEST");
@@ -581,9 +624,7 @@ mod chaos_integration_tests {
     fn reverse_order_d_drive() {
         init_test_logging();
 
-        let Some(mft_path) = resolve_mft_path() else {
-            return;
-        };
+        let mft_path = resolve_mft_path();
 
         let chaos_reader = ChaosMftReader::new(ChaosStrategy::Reverse, 2 * 1024 * 1024);
 
@@ -604,9 +645,7 @@ mod chaos_integration_tests {
     fn interleaved_order_d_drive() {
         init_test_logging();
 
-        let Some(mft_path) = resolve_mft_path() else {
-            return;
-        };
+        let mft_path = resolve_mft_path();
 
         let chaos_reader = ChaosMftReader::new(ChaosStrategy::Interleaved, 2 * 1024 * 1024);
 

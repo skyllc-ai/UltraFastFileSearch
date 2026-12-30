@@ -530,12 +530,8 @@ mod tests {
             .join("src")
             .join("upcase_windows_c.bin");
 
-        if !ref_path.exists() {
-            // Not fatal — the file is only present after a Windows capture.
-            eprintln!("Skipping: {ref_path:?} not found");
-            return Ok(());
-        }
-
+        // The file is checked in. If it is gone the load fails and so does
+        // this test: it used to print "Skipping" and pass.
         let (hdr, tbl) = load_upcase_from_file(&ref_path)?;
 
         // Header sanity.
