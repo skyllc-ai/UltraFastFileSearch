@@ -27,6 +27,7 @@ use std::path::Path;
 /// the caller is about to write a secret into it.
 pub(super) fn create_new_secure_file(path: &Path) -> io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
         .open(path)?;

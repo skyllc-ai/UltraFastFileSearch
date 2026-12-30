@@ -55,6 +55,9 @@ const ZERO_BUF_SIZE: usize = 64 * 1024;
 /// in a directory made by [`create_secure_dir`].  A file that cannot be given
 /// the ACL is removed again and the call fails.
 ///
+/// The file is returned open for reading and writing, so the caller can
+/// write it through a memory map.
+///
 /// # Errors
 ///
 /// Returns [`std::io::ErrorKind::AlreadyExists`] if the path exists, or any

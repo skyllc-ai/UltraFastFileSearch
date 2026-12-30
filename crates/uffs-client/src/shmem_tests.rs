@@ -9,12 +9,14 @@
 //! policy ceiling.  Re-attached to `shmem::tests` via
 //! `#[path = "shmem_tests.rs"] mod tests;` in `shmem.rs`, so every
 //! `super::*` glob below continues to resolve against the `shmem`
-//! module's scope (including private helpers like `shmem_dir` /
-//! `unique_shmem_path` the tests exercise).
+//! module's scope (including the private `*_in` writers the tests
+//! exercise).
+//!
+//! Every test writes into a directory of its own.  None of them touches
+//! the shmem directory of the user who runs the tests, where a daemon may
+//! be handing a result to a client at that moment.
 
 extern crate alloc;
-
-use std::sync::{Mutex, MutexGuard};
 
 use super::*;
 use crate::protocol::response::{SearchPayload, SearchRow};
@@ -39,27 +41,9 @@ fn expect_inline_rows(resp: SearchResponse) -> Vec<SearchRow> {
     }
 }
 
-/// Shared-directory serialisation lock for tests that touch the
-/// global shmem directory.
-///
-/// `cleanup_stale_shmem_files` (invoked by `gc_cleans_*`) sweeps
-/// every `.bin` under `shmem_dir()`, which would otherwise race
-/// with `concurrent_writes_*`'s in-flight files when the cargo
-/// test harness schedules both on parallel threads.  Production
-/// cannot hit this: GC only runs at daemon startup, guarded by
-/// the PID file, so a write and a sweep never overlap in real
-/// usage.  The lock here exists purely to model that invariant
-/// inside `cargo test`.
-///
-/// Poisoning is intentionally ignored — a panicking test should
-/// not block the rest of the suite from running.
-static SHMEM_DIR_LOCK: Mutex<()> = Mutex::new(());
-
-/// Acquire the shmem-directory lock for the duration of a test.
-fn lock_shmem_dir() -> MutexGuard<'static, ()> {
-    SHMEM_DIR_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// A directory of this test's own to write shmem files into.
+fn scratch_dir() -> tempfile::TempDir {
+    tempfile::tempdir().expect("tempdir")
 }
 
 /// Helper: build a minimal `SearchRow` for testing.
@@ -93,10 +77,11 @@ fn sample_row(name: &str) -> SearchRow {
 #[test]
 fn shmem_round_trip_deletes_file() {
     // Write a shmem file and verify it exists.
+    let dir = scratch_dir();
     let input_rows = vec![sample_row("a.txt"), sample_row("b.txt")];
-    let path = write_search_results(&input_rows, 42, 100, false).expect("write should succeed");
+    let path = write_search_results_in(dir.path(), &input_rows, 42, 100, false)
+        .expect("write should succeed");
 
-    // Read immediately — avoid race with parallel GC test.
     let resp = read_search_results(&path).expect("read should succeed");
     assert_eq!(resp.duration_ms, 42);
     assert_eq!(resp.records_scanned, 100);
@@ -121,9 +106,9 @@ fn shmem_round_trip_deletes_file() {
 
 #[test]
 fn shmem_empty_round_trip_deletes_file() {
-    // Edge case: zero rows.  Read immediately after write to avoid
-    // races with the parallel GC test that sweeps all .bin files.
-    let path = write_search_results(&[], 0, 0, false).expect("write should succeed");
+    // Edge case: zero rows.
+    let dir = scratch_dir();
+    let path = write_search_results_in(dir.path(), &[], 0, 0, false).expect("write should succeed");
     let resp = read_search_results(&path).expect("read should succeed");
     assert!(expect_inline_rows(resp).is_empty());
     assert!(
@@ -144,10 +129,10 @@ fn shmem_used_for_large_result_sets() {
         "test set must exceed threshold"
     );
 
-    let path =
-        write_search_results(&rows, 99, rows.len() as u64, false).expect("write should work");
+    let dir = scratch_dir();
+    let path = write_search_results_in(dir.path(), &rows, 99, rows.len() as u64, false)
+        .expect("write should work");
 
-    // Read immediately — avoid race with parallel GC test.
     let resp = read_search_results(&path).expect("read should work");
     assert_eq!(resp.duration_ms, 99);
     assert_eq!(resp.records_scanned, SHMEM_THRESHOLD + 1);
@@ -162,39 +147,116 @@ fn shmem_used_for_large_result_sets() {
     assert!(!path.exists(), "shmem file must be deleted after read");
 }
 
+/// The process id the sweep tests treat as a daemon that still runs.
+const LIVE_WRITER: u32 = 4242;
+
+/// The sweep's question in the tests: only [`LIVE_WRITER`] still runs.
+fn only_the_live_writer_runs(pid: u32) -> bool {
+    pid == LIVE_WRITER
+}
+
 #[test]
-fn gc_cleans_orphaned_bins_and_preserves_non_bins() {
-    // D5.3.6: Combined GC test — runs as a single test to avoid
-    // races with other shmem tests (GC sweeps ALL .bin files).
-    // Serialised with `concurrent_writes_*` via `SHMEM_DIR_LOCK`
-    // so the sweep can never overlap with in-flight writes.
-    let _guard = lock_shmem_dir();
-    let dir = shmem_dir().expect("shmem_dir should work");
+fn sweep_removes_the_files_of_writers_that_are_gone() {
+    let dir = scratch_dir();
+    let gone = dir.path().join("search_17_0.bin");
+    let gone_later = dir.path().join("search_17_23.bin");
+    std::fs::write(&gone, b"left behind").expect("write");
+    std::fs::write(&gone_later, b"left behind").expect("write");
 
-    // 1. Simulate CLI crash: write shmem but never read it.
-    let rows = vec![sample_row("orphan.txt")];
-    let orphan = write_search_results(&rows, 1, 1, false).expect("write should work");
+    sweep_stale_shmem_files(dir.path(), only_the_live_writer_runs);
 
-    // 2. Create extra stale .bin files (simulating older crashes).
-    let stale1 = dir.join("gc_stale_1.bin");
-    let stale2 = dir.join("gc_stale_2.bin");
-    std::fs::write(&stale1, b"stale").expect("write stale1");
-    std::fs::write(&stale2, b"stale").expect("write stale2");
+    assert!(!gone.exists(), "its writer is gone");
+    assert!(!gone_later.exists(), "its writer is gone");
+}
 
-    // 3. Create a non-.bin file that must survive.
-    let keep = dir.join("gc_keep_me.txt");
-    std::fs::write(&keep, b"preserve").expect("write non-bin");
+#[test]
+fn sweep_leaves_the_files_of_a_writer_that_still_runs() {
+    // What a daemon wrote a moment ago is on its way to a client.
+    let dir = scratch_dir();
+    let in_flight = dir.path().join(format!("search_{LIVE_WRITER}_0.bin"));
+    std::fs::write(&in_flight, b"on its way").expect("write");
 
-    // GC sweep — should remove all .bin, preserve .txt.
-    cleanup_stale_shmem_files();
+    sweep_stale_shmem_files(dir.path(), only_the_live_writer_runs);
 
-    assert!(!orphan.exists(), "orphan must be removed by GC");
-    assert!(!stale1.exists(), "stale .bin must be removed by GC");
-    assert!(!stale2.exists(), "stale .bin must be removed by GC");
-    assert!(keep.exists(), "non-.bin must survive GC");
+    assert!(in_flight.exists(), "its writer still runs");
+}
 
-    // Clean up our test file.
-    drop(std::fs::remove_file(&keep));
+#[test]
+fn sweep_removes_a_bin_file_that_names_no_writer_and_nothing_else() {
+    let dir = scratch_dir();
+    let unnamed = dir.path().join("gc_stale_1.bin");
+    let not_a_pid = dir.path().join("search_abc_0.bin");
+    let keep = dir.path().join("gc_keep_me.txt");
+    let keep_dir = dir.path().join(format!("search_{LIVE_WRITER}_dir"));
+    std::fs::write(&unnamed, b"stale").expect("write");
+    std::fs::write(&not_a_pid, b"stale").expect("write");
+    std::fs::write(&keep, b"preserve").expect("write");
+    std::fs::create_dir(&keep_dir).expect("mkdir");
+
+    sweep_stale_shmem_files(dir.path(), only_the_live_writer_runs);
+
+    assert!(!unnamed.exists(), "a .bin nobody can claim is stale");
+    assert!(!not_a_pid.exists(), "a .bin nobody can claim is stale");
+    assert!(keep.exists(), "only .bin files are swept");
+    assert!(keep_dir.exists(), "only .bin files are swept");
+}
+
+#[test]
+fn sweep_of_a_directory_that_is_not_there_does_nothing() {
+    let dir = scratch_dir();
+    sweep_stale_shmem_files(&dir.path().join("absent"), only_the_live_writer_runs);
+}
+
+#[test]
+fn writer_pid_is_read_from_names_this_module_writes() {
+    let dir = scratch_dir();
+    let written = unique_shmem_path(dir.path());
+    assert_eq!(writer_pid(&written), Some(std::process::id()));
+    assert_eq!(writer_pid(Path::new("search_17_0.bin")), Some(17));
+    for other in [
+        "search_17.bin",
+        "search__0.bin",
+        "search_-1_0.bin",
+        "search_99999999999_0.bin",
+        "result_17_0.bin",
+        "17_0.bin",
+    ] {
+        assert_eq!(writer_pid(Path::new(other)), None, "{other}");
+    }
+}
+
+#[test]
+fn file_left_under_a_name_this_process_would_use_is_replaced() {
+    // An earlier process with this process's id left the file the counter
+    // comes to next.
+    let dir = scratch_dir();
+    let next = SHMEM_COUNTER.load(Ordering::Relaxed);
+    let pid = std::process::id();
+    for seq in next..next + 64 {
+        std::fs::write(dir.path().join(format!("search_{pid}_{seq}.bin")), b"old").expect("write");
+    }
+
+    let path = write_paths_blob_in(dir.path(), "new").expect("write over the leftover");
+
+    assert_eq!(std::fs::read(&path).expect("read"), b"new");
+}
+
+#[cfg(unix)]
+#[test]
+fn shmem_files_are_readable_by_their_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch_dir();
+    let rows = write_search_results_in(dir.path(), &[sample_row("a.txt")], 1, 1, false)
+        .expect("write rows");
+    let blob = write_paths_blob_in(dir.path(), "C:\\a.txt\n").expect("write blob");
+    for path in [rows, blob] {
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "{}: {mode:o}", path.display());
+    }
 }
 
 #[test]
@@ -202,16 +264,14 @@ fn concurrent_writes_get_unique_paths() {
     // Simulate concurrent shmem usage: 8 threads each write a shmem
     // file and immediately read it back (mimicking 8 parallel CLI
     // processes).  Verifies path uniqueness, data isolation, and
-    // cleanup.  Serialised with `gc_cleans_*` via `SHMEM_DIR_LOCK`
-    // so a concurrent GC sweep cannot wipe the files before the
-    // reader threads open them.
+    // cleanup.
     use alloc::sync::Arc;
     use std::sync::Barrier;
     use std::thread;
 
     const THREADS: usize = 8;
 
-    let _guard = lock_shmem_dir();
+    let dir = Arc::new(scratch_dir());
     let barrier = Arc::new(Barrier::new(THREADS));
     // Spawn all threads first, then join in a separate loop. The barrier
     // requires all THREADS to reach `wait()` before any can proceed, so
@@ -220,11 +280,12 @@ fn concurrent_writes_get_unique_paths() {
     let mut handles = Vec::with_capacity(THREADS);
     for idx in 0..THREADS {
         let bar = Arc::clone(&barrier);
+        let target = Arc::clone(&dir);
         handles.push(thread::spawn(move || {
             let row = sample_row(&format!("concurrent_{idx}.txt"));
             // Synchronise so all threads call write at roughly the same time.
             bar.wait();
-            let path = write_search_results(&[row], idx as u64, 1, false)
+            let path = write_search_results_in(target.path(), &[row], idx as u64, 1, false)
                 .expect("concurrent write should succeed");
             // Read+delete immediately (same as real CLI does).
             let resp = read_search_results(&path).expect("read should succeed");
@@ -270,7 +331,8 @@ fn paths_blob_shmem_round_trip_deletes_file() {
     let blob = "C:\\Windows\\System32\\a.dll\n\
                     C:\\Windows\\System32\\b.dll\n\
                     D:\\Data\\ünïcödé path\\c.dll\n";
-    let path = write_paths_blob(blob).expect("write should succeed");
+    let dir = scratch_dir();
+    let path = write_paths_blob_in(dir.path(), blob).expect("write should succeed");
     assert!(path.exists(), "shmem file must exist after write");
 
     let mut sink: Vec<u8> = Vec::new();
@@ -311,7 +373,8 @@ fn paths_blob_shmem_round_trip_large_payload() {
         blob.len()
     );
 
-    let path = write_paths_blob(&blob).expect("write should succeed");
+    let dir = scratch_dir();
+    let path = write_paths_blob_in(dir.path(), &blob).expect("write should succeed");
     let mut sink: Vec<u8> = Vec::with_capacity(blob.len());
     stream_paths_blob_into(&path, &mut sink).expect("stream should succeed");
 
@@ -331,7 +394,8 @@ fn paths_blob_shmem_round_trip_large_payload() {
 /// still deleted, and the writer receives nothing.
 #[test]
 fn paths_blob_shmem_round_trip_empty_payload() {
-    let path = write_paths_blob("").expect("write should succeed for empty blob");
+    let dir = scratch_dir();
+    let path = write_paths_blob_in(dir.path(), "").expect("write should succeed for empty blob");
     assert!(path.exists(), "file must be created even for empty blob");
     assert_eq!(
         std::fs::metadata(&path).expect("metadata").len(),

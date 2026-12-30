@@ -8,6 +8,11 @@
 //! them as inline JSON.  The client then mmaps the same file, reads the
 //! rows, and deletes the file.
 //!
+//! A file holds paths and names from the user's volumes, so it is created
+//! for its owner alone (see [`uffs_security::fs::create_new_secure_file`]).
+//! Its name carries the process id of the daemon that wrote it; the sweep
+//! at daemon startup removes the files whose writer is gone.
+//!
 //! ## Binary layout (little-endian, `repr(C)`)
 //!
 //! ```text
@@ -169,7 +174,11 @@ const SHMEM_DIR: &str = "shmem";
 /// Monotonic counter for unique shmem file names.
 static SHMEM_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Return the shmem directory path, creating it if necessary.
+/// Return the shmem directory path, creating it for its owner alone if it
+/// is not there.
+///
+/// A directory that exists is used as it is: every file in it carries its
+/// own owner-only protection, and the daemon calls this once per answer.
 ///
 /// # Errors
 ///
@@ -178,20 +187,44 @@ fn shmem_dir() -> io::Result<PathBuf> {
     let base = dirs_next::data_local_dir()
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { r"C:\temp" } else { "/tmp" }));
     let dir = base.join("uffs").join(SHMEM_DIR);
-    std::fs::create_dir_all(&dir)?;
+    if !dir.is_dir() {
+        uffs_security::fs::create_secure_dir(&dir)?;
+    }
     Ok(dir)
 }
 
-/// Generate a unique shmem file path.
-///
-/// # Errors
-///
-/// Returns [`std::io::Error`] if the shmem directory cannot be created.
-fn unique_shmem_path() -> io::Result<PathBuf> {
-    let dir = shmem_dir()?;
+/// A shmem file path in `dir` that no other write of this process uses:
+/// `search_<pid>_<seq>.bin`.
+fn unique_shmem_path(dir: &Path) -> PathBuf {
     let pid = std::process::id();
     let seq = SHMEM_COUNTER.fetch_add(1, Ordering::Relaxed);
-    Ok(dir.join(format!("search_{pid}_{seq}.bin")))
+    dir.join(format!("search_{pid}_{seq}.bin"))
+}
+
+/// The process id in the name of a shmem file, `None` for any other name.
+fn writer_pid(path: &Path) -> Option<u32> {
+    let (pid, _seq) = path
+        .file_stem()?
+        .to_str()?
+        .strip_prefix("search_")?
+        .split_once('_')?;
+    pid.parse().ok()
+}
+
+/// Create the shmem file at `path`, readable and writable by its owner
+/// alone, and return it open for mapping.
+///
+/// The name holds this process's id and a counter only this process
+/// advances, so a file already there was left by an earlier process that
+/// had the same id: it is removed and the create repeated once.
+fn create_shmem_file(path: &Path) -> io::Result<std::fs::File> {
+    match uffs_security::fs::create_new_secure_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            std::fs::remove_file(path)?;
+            uffs_security::fs::create_new_secure_file(path)
+        }
+        created => created,
+    }
 }
 
 /// Write search results to a shared-memory file.
@@ -202,6 +235,16 @@ fn unique_shmem_path() -> io::Result<PathBuf> {
 /// # Errors
 ///
 /// Returns `io::Error` on file creation, mmap, or write failure.
+pub fn write_search_results(
+    rows: &[SearchRow],
+    duration_ms: u64,
+    records_scanned: u64,
+    truncated: bool,
+) -> io::Result<PathBuf> {
+    write_search_results_in(&shmem_dir()?, rows, duration_ms, records_scanned, truncated)
+}
+
+/// [`write_search_results`] into `dir`.
 #[expect(
     unsafe_code,
     reason = "memmap2::MmapMut requires unsafe — mmap is a kernel-level operation"
@@ -210,13 +253,14 @@ fn unique_shmem_path() -> io::Result<PathBuf> {
     clippy::indexing_slicing,
     reason = "mmap is sized to total_size; all slices are within bounds by construction"
 )]
-pub fn write_search_results(
+fn write_search_results_in(
+    dir: &Path,
     rows: &[SearchRow],
     duration_ms: u64,
     records_scanned: u64,
     truncated: bool,
 ) -> io::Result<PathBuf> {
-    let path = unique_shmem_path()?;
+    let path = unique_shmem_path(dir);
     let row_count = rows.len();
 
     // Build string table and record offsets.
@@ -273,12 +317,7 @@ pub fn write_search_results(
     };
 
     // Create file and set size.
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
+    let file = create_shmem_file(&path)?;
     file.set_len(total_size as u64)?;
 
     // Safety: we just created the file exclusively and set its length.
@@ -502,6 +541,11 @@ pub fn read_search_results(path: &Path) -> io::Result<SearchResponse> {
 /// Returns `io::Error` on directory-create, file-create, `set_len`,
 /// mmap, or `flush` failure.  The caller should fall back to inline
 /// JSON transport on error rather than failing the response.
+pub fn write_paths_blob(blob: &str) -> io::Result<PathBuf> {
+    write_paths_blob_in(&shmem_dir()?, blob)
+}
+
+/// [`write_paths_blob`] into `dir`.
 #[expect(
     unsafe_code,
     reason = "memmap2::MmapMut::map_mut requires unsafe — mmap is a kernel-level operation"
@@ -510,17 +554,12 @@ pub fn read_search_results(path: &Path) -> io::Result<SearchResponse> {
     clippy::indexing_slicing,
     reason = "mmap is sized to blob.len(); the single slice is within bounds by construction"
 )]
-pub fn write_paths_blob(blob: &str) -> io::Result<PathBuf> {
-    let path = unique_shmem_path()?;
+fn write_paths_blob_in(dir: &Path, blob: &str) -> io::Result<PathBuf> {
+    let path = unique_shmem_path(dir);
     let bytes = blob.as_bytes();
     let total_size = bytes.len();
 
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
+    let file = create_shmem_file(&path)?;
     file.set_len(total_size as u64)?;
 
     if total_size > 0 {
@@ -707,18 +746,33 @@ pub fn stream_paths_blob_into<W: io::Write>(path: &Path, writer: &mut W) -> io::
     Ok(())
 }
 
-/// Remove any leftover shmem files (GC).
+/// Remove the shmem files no client will ever read (GC).
 ///
-/// Called on daemon startup to clean stale files from previous sessions.
+/// Called on daemon startup.  A file is stale when the daemon that wrote
+/// it is gone; the file of a daemon that still runs may be on its way to a
+/// client and is left alone.  A `.bin` file whose name names no writer is
+/// stale as well: nothing else is stored in this directory.
 pub fn cleanup_stale_shmem_files() {
-    if let Ok(dir) = shmem_dir()
-        && let Ok(entries) = std::fs::read_dir(&dir)
-    {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "bin") {
-                drop(std::fs::remove_file(&path));
-            }
+    if let Ok(dir) = shmem_dir() {
+        sweep_stale_shmem_files(&dir, crate::daemon_ctl::is_pid_alive);
+    }
+}
+
+/// Remove the `.bin` files in `dir` whose writer `writer_runs` says is
+/// gone.
+fn sweep_stale_shmem_files(dir: &Path, writer_runs: impl Fn(u32) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "bin")
+            || writer_pid(&path).is_some_and(&writer_runs)
+        {
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(&path) {
+            tracing::debug!(path = %path.display(), %err, "stale shmem file not removed");
         }
     }
 }
