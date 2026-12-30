@@ -156,6 +156,8 @@ Taxonomy:
 
 **Workspace inventory (post-Phase 10b):** 36 candidate sites; 34 textbook-clean (L1-L4), 2 augmented to L5 in PR #304 (`stats.rs:78` status RPC + `handler/mod.rs:256` MCP dispatch).  0 L6 sites.  Full per-site verdict table: `docs/dev/baseline/2026-05-19/phase_10_lock_across_await_audit.md`.
 
+**Permits are not locks.** Where async work has to take turns, a `tokio::sync::Semaphore` permit is held across the work; it guards no data, so the ban above does not describe it. Three exist in the daemon: the search admission permits (`IndexManager::acquire_search_permit`), the load permits (`loading.rs`), and the single body-writer permit (`IndexManager::begin_body_write`), which every path that replaces a loaded drive's body holds from before it looks at the old body until its swap is done: a journal apply or save, the wrap path's full reload, a `refresh`, a repeated hot-load. No holder of the body-writer permit asks for a second one, so the wait cannot deadlock. What it costs: while one drive's MFT is read again, journal changes for every drive wait in the applier's queue and become searchable when the read ends.
+
 ### 2.3  Channel discipline (Phase 10d)
 
 Every channel construction must declare its bound or its "by-construction bounded" rationale.

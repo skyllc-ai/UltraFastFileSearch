@@ -178,6 +178,7 @@ impl IndexManager {
             reload_no_cache: AtomicBool::new(false),
             refresh_running: Arc::new(AtomicBool::new(false)),
             last_refresh: StdMutex::new(None),
+            body_writer: Semaphore::new(1),
             body_loader,
             working_set_trim,
             prefetch,

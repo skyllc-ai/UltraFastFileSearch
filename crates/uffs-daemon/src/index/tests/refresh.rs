@@ -333,6 +333,116 @@ async fn a_drive_parked_during_its_reload_is_not_brought_back() {
     );
 }
 
+/// The body the daemon holds for `letter`, if it holds one in memory.
+async fn body_in_memory(mgr: &IndexManager, letter: DriveLetter) -> Option<Arc<DriveCompactIndex>> {
+    let registry = Arc::clone(&*mgr.index.read().await);
+    registry
+        .iter()
+        .find(|shard| shard.drive == letter)
+        .and_then(|shard| shard.body())
+}
+
+/// A new file under the root, as the journal loop reports one.
+fn a_created_file() -> Vec<uffs_mft::usn::FileChange> {
+    vec![uffs_mft::usn::FileChange {
+        frs: 777_u64.into(),
+        parent_frs: 5_u64.into(),
+        filename: "made-during-the-reload.txt".to_owned(),
+        created: true,
+        ..uffs_mft::usn::FileChange::default()
+    }]
+}
+
+/// The journal loop goes on delivering changes while a drive's source is
+/// read again. One that is applied to the old body is thrown away with it,
+/// and the read may already have passed the record it was for; so it waits
+/// for the reload and lands on the reloaded body.
+#[tokio::test]
+async fn a_journal_change_during_a_reload_lands_on_the_reloaded_body() {
+    // What each body looks like with the change applied: the two differ,
+    // so the assertion below can tell which body the change landed on.
+    let mut reloaded_then_changed = changed_source(DriveLetter::C);
+    let reloaded_stats =
+        uffs_core::compact_loader::apply_usn_patch(&mut reloaded_then_changed, &a_created_file());
+    assert_eq!(reloaded_stats.created, 1, "the fixture change must apply");
+    let mut old_then_changed = build_test_drive();
+    let old_stats =
+        uffs_core::compact_loader::apply_usn_patch(&mut old_then_changed, &a_created_file());
+    assert_eq!(old_stats.created, 1, "the fixture change must apply");
+    assert_ne!(
+        reloaded_then_changed.records.len(),
+        old_then_changed.records.len(),
+        "the two bodies must differ in size"
+    );
+
+    let (entered_tx, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (mgr, _events) = ready_manager(Arc::new(GatedReloader {
+        entered: entered_tx,
+        release: Mutex::new(release_rx),
+    }))
+    .await;
+
+    let permit = mgr.begin_refresh().await.expect("the refresh starts");
+    let refreshing = Arc::clone(&mgr);
+    let running = tokio::spawn(async move { refreshing.refresh(&[], permit).await });
+    entered_rx.recv().await.expect("the reload began");
+
+    // The source is being read. The journal loop delivers a new file.
+    let applying = Arc::clone(&mgr);
+    let mut applied = tokio::spawn(async move {
+        applying
+            .handle_journal_apply(DriveLetter::C, "test", a_created_file())
+            .await
+    });
+    assert!(
+        tokio::time::timeout(core::time::Duration::from_millis(100), &mut applied)
+            .await
+            .is_err(),
+        "the change must wait for the reload, not patch the body that is about to be replaced"
+    );
+
+    release_tx.send(()).expect("the reload is waiting");
+    let report = running.await.expect("the refresh task ends");
+    assert_eq!(by_drive(&report), [vec![DriveLetter::C], vec![], vec![]]);
+    assert!(
+        applied.await.expect("the apply task ends"),
+        "the change is applied once the reload is in"
+    );
+
+    let body = body_in_memory(&mgr, DriveLetter::C)
+        .await
+        .expect("drive C is in memory");
+    assert_eq!(
+        body.records.len(),
+        reloaded_then_changed.records.len(),
+        "the drive holds the reloaded body with the change on it"
+    );
+    assert!(
+        body.delta.is_some(),
+        "the change is on the body the drive holds"
+    );
+}
+
+/// A refresh that is not started is refused with an error code clients
+/// already show to their user: a busy code while one runs, the not-ready
+/// code during the first load.
+#[test]
+fn a_refusal_carries_an_error_code() {
+    assert_eq!(
+        RefreshRefusal::AlreadyRunning.code(),
+        uffs_client::protocol::ERR_REFRESH_BUSY
+    );
+    assert_eq!(
+        RefreshRefusal::StillLoading.code(),
+        uffs_client::protocol::ERR_NOT_READY
+    );
+    assert_ne!(
+        uffs_client::protocol::ERR_REFRESH_BUSY,
+        uffs_client::protocol::ERR_NOT_READY
+    );
+}
+
 /// Until the first load is over there is nothing to refresh, and saying
 /// "ready" after reloading the drives that happen to be in would be false.
 #[tokio::test]

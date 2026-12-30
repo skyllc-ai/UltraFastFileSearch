@@ -543,9 +543,10 @@ impl RequestHandler {
     /// * **Error obs.:** [`IndexManager::refresh`] logs internally and keeps a
     ///   report of what each drive did, which `status` serves as
     ///   `last_refresh`.  The immediate ack asserts only that the refresh was
-    ///   scheduled (`ok: true`) or says why it was not (`ok: false`: one is
-    ///   already running, or the index is still loading) — clients poll
-    ///   `status` for completion and for the outcome.
+    ///   scheduled.  A refresh that is not started is answered with an error
+    ///   instead (`ERR_REFRESH_BUSY` while one runs, `ERR_NOT_READY` during the
+    ///   first load) — clients poll `status` for completion and for the
+    ///   outcome.
     /// * **Cancel behavior:** not cancellable; runs to completion or process
     ///   exit.
     ///
@@ -559,22 +560,33 @@ impl RequestHandler {
             .and_then(|val| serde_json::from_value(val.clone()).ok())
             .unwrap_or_default();
 
-        let result = match self.index.begin_refresh().await {
-            Ok(permit) => {
-                let idx_clone = alloc::sync::Arc::clone(&self.index);
-                tokio::spawn(async move {
-                    let report = idx_clone.refresh(&refresh_params.drives, permit).await;
-                    tracing::info!(
-                        reloaded = report.reloaded.len(),
-                        skipped = report.skipped.len(),
-                        failed = report.failed.len(),
-                        "Refresh finished"
-                    );
-                });
-                serde_json::json!({"ok": true, "message": "refresh started"})
+        let permit = match self.index.begin_refresh().await {
+            Ok(permit) => permit,
+            // An error, not `ok: false` in a result: clients already show a
+            // daemon error to their user, and the ones that predate the
+            // refusal threw the result away unread.
+            Err(refusal) => {
+                return serde_json::to_string(&RpcErrorResponse::error(
+                    Some(id),
+                    refusal.code(),
+                    &refusal.to_string(),
+                ))
+                .unwrap_or_default();
             }
-            Err(refusal) => serde_json::json!({"ok": false, "message": refusal.to_string()}),
         };
+
+        let idx_clone = alloc::sync::Arc::clone(&self.index);
+        tokio::spawn(async move {
+            let report = idx_clone.refresh(&refresh_params.drives, permit).await;
+            tracing::info!(
+                reloaded = report.reloaded.len(),
+                skipped = report.skipped.len(),
+                failed = report.failed.len(),
+                "Refresh finished"
+            );
+        });
+
+        let result = serde_json::json!({"ok": true, "message": "refresh started"});
         serde_json::to_string(&RpcResponse::success(id, result)).unwrap_or_default()
     }
 

@@ -427,6 +427,20 @@ mod unix_tests {
             Some(&Value::Bool(true)),
             "the refresh starts: {ack}"
         );
+        // The first refresh is still reading the capture: a second one is
+        // refused, with an error and not with `ok: false` in a result.
+        let refused = client.rpc(r#"{"jsonrpc":"2.0","id":55,"method":"refresh"}"#);
+        assert_eq!(
+            refused.pointer("/error/code").and_then(Value::as_i64),
+            Some(-7),
+            "a refresh while one runs is refused as busy: {refused}"
+        );
+        assert_eq!(
+            refused.pointer("/error/message").and_then(Value::as_str),
+            Some("a refresh is already running"),
+            "{refused}"
+        );
+
         let after = client.status_when("the refresh's report", |status| {
             is_ready(status) && status.pointer("/result/last_refresh").is_some()
         });

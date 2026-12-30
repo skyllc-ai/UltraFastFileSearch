@@ -103,6 +103,7 @@ impl IndexManager {
         letter: uffs_mft::platform::DriveLetter,
         reason: &str,
     ) -> bool {
+        let _writing = self.begin_body_write().await;
         // Heavy work: live MFT read + USN replay + compact rebuild.
         // Runs on the blocking pool so the runtime's worker threads
         // stay free to service search RPCs concurrent with the refresh.
@@ -226,6 +227,9 @@ impl IndexManager {
             return BodyApplyOutcome::NoOp;
         }
 
+        // From the clone of the body to the swap of its patched copy: see
+        // [`IndexManager::begin_body_write`].
+        let _writing = self.begin_body_write().await;
         let change_count = changes.len();
         let Some(shard) = self.snapshot_shard_for_letter(letter).await else {
             log_save_no_shard(letter, reason, change_count);

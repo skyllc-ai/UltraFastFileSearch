@@ -207,6 +207,25 @@ pub(crate) struct IndexManager {
     refresh_running: Arc<AtomicBool>,
     /// The outcome of the last refresh that finished.
     last_refresh: StdMutex<Option<uffs_client::protocol::response::RefreshReport>>,
+    /// One permit, held by whoever is building a new body for a drive that
+    /// already has one, from before it looks at the old body (or at the
+    /// drive's source) until its swap is done: a journal apply or save, the
+    /// wrap path's full reload, a `refresh`, a hot-load of a loaded drive.
+    /// Taken through [`Self::begin_body_write`].
+    ///
+    /// Without it two of them overlap. A journal apply that cloned the old
+    /// body before a reload swapped in a new one would then swap its
+    /// patched clone over that new body and undo the reload; and a change
+    /// applied to the old body while a reload was still reading would be
+    /// thrown away with it, although the read may already have passed the
+    /// record the change was for.
+    ///
+    /// A permit and not a lock: it guards no data, it only makes the
+    /// writers take turns, like the load permits in `loading.rs`. One for
+    /// all drives, not one per drive: the journal applier is a single task
+    /// that handles its messages in order, so a per-drive permit would
+    /// hold up the other drives' applies just the same.
+    body_writer: Semaphore,
     /// Source for `Parked` / `Cold` shard bodies during
     /// promote-on-search.  Production paths use
     /// [`crate::cache::body_loader::DiskBodyLoader`]; the
@@ -364,6 +383,21 @@ impl IndexManager {
     // Constructors live in `super::constructors` — see that module
     // for `new`, `new_with_config`, `new_with_lifecycle_hooks`, and
     // the three `_for_test` variants.
+
+    /// Wait for the turn to replace a loaded drive's body, and hold it
+    /// until the returned permit is dropped.
+    ///
+    /// Every path that builds a new body for a drive that already has one
+    /// calls this before it looks at the old body or at the drive's source,
+    /// and keeps the permit until its swap is done. See the `body_writer`
+    /// field for what goes wrong when two of them overlap.
+    ///
+    /// No holder asks for a second permit while it has one, so the wait
+    /// always ends. `None` only if the semaphore was closed, which nothing
+    /// in the daemon does.
+    pub(crate) async fn begin_body_write(&self) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        self.body_writer.acquire().await.ok()
+    }
 
     /// Acquire an owned search-concurrency permit.
     ///

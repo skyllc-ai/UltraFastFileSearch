@@ -17,6 +17,11 @@
 //! counters and refuses a drive that was parked or forgotten while its
 //! source was being read, exactly as the journal path's swap does.
 //!
+//! While a drive's source is read, nothing else may replace that drive's
+//! body: see [`IndexManager::begin_body_write`]. Changes the
+//! journal loop collects in that time are applied to the new body once it
+//! is in place.
+//!
 //! The drives are read one after another. A refresh is something a person
 //! asks for, each read is bounded by one MFT pass and one index build, and
 //! a serial loop keeps the `RefreshStarted` / `RefreshComplete` pair tight
@@ -62,6 +67,16 @@ pub(crate) enum RefreshRefusal {
     AlreadyRunning,
     /// The daemon has not finished its first load.
     StillLoading,
+}
+
+impl RefreshRefusal {
+    /// The JSON-RPC error code a client is refused with.
+    pub(crate) const fn code(self) -> i32 {
+        match self {
+            Self::AlreadyRunning => uffs_client::protocol::ERR_REFRESH_BUSY,
+            Self::StillLoading => uffs_client::protocol::ERR_NOT_READY,
+        }
+    }
 }
 
 impl core::fmt::Display for RefreshRefusal {
@@ -231,8 +246,15 @@ impl IndexManager {
     }
 
     /// Read one drive's source again on the blocking pool and swap the
-    /// result in. Holds no lock across the read.
+    /// result in. Holds no registry lock across the read.
+    ///
+    /// Holds the body-writer permit from before the read until after the
+    /// swap. The journal loop keeps collecting changes meanwhile, and they
+    /// wait in the applier's queue: applied to the old body during the
+    /// read, a change the read had already passed would be thrown away
+    /// with that body; applied after the swap, it lands on the new one.
     async fn reload_one_drive(&self, letter: DriveLetter, source: IndexSource) -> ReloadOutcome {
+        let _writing = self.begin_body_write().await;
         let request = ReloadRequest {
             letter,
             source,

@@ -167,6 +167,9 @@ impl IndexManager {
         let source = self.resolve_drive_source(letter)?;
         tracing::info!(drive = %letter, "Hot-loading drive");
 
+        // The drive may already have a body the journal loop is patching:
+        // see [`IndexManager::begin_body_write`].
+        let _writing = self.begin_body_write().await;
         let (drive_index, timing) = self.blocking_load_drive(source, no_cache).await?;
         let records = drive_index.records.len();
 
