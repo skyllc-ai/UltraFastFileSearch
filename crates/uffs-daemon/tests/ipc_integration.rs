@@ -3,8 +3,13 @@
 
 //! Integration tests for the daemon IPC layer.
 //!
-//! Runs a SINGLE daemon process and tests all JSON-RPC methods through
-//! one connection. This avoids socket conflicts from parallel tests.
+//! Each test starts the daemon cargo built for this run on the capture
+//! fixture `tests/fixtures/drive_g/G_mft.bin` (off Windows a daemon with
+//! no data source does not start), talks to it over its socket and shuts
+//! it down.  The socket is the one a user has, so the tests run one at a
+//! time (`.config/nextest.toml` serialises this binary; under plain
+//! `cargo test` pass `--test-threads=1`) and are `#[ignore]`d: a
+//! developer's own daemon uses the same socket.
 //!
 //! Unix-only: uses `UnixStream` + `libc` to talk to the daemon over a
 //! Unix-domain socket.  The Windows daemon transport (named pipes) is
@@ -69,455 +74,494 @@ mod unix_tests {
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
-    use std::process::Command;
+    use std::process::{Child, Command, Stdio};
 
-    /// Find the daemon binary (`uffsd`).
-    fn daemon_exe() -> PathBuf {
-        let current = std::env::current_exe().expect("current_exe");
+    use serde_json::Value;
 
-        // Try: pop binary name, pop deps/, look for uffsd
-        let mut candidate = current.clone();
-        candidate.pop(); // remove test binary
-        candidate.pop(); // remove deps/
-        candidate.push("uffsd");
-        if candidate.exists() {
-            return candidate;
-        }
+    /// The `status` request.
+    const STATUS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"status"}"#;
+    /// The `keepalive` request.
+    const KEEPALIVE: &str = r#"{"jsonrpc":"2.0","id":2,"method":"keepalive"}"#;
 
-        // Try without deps/ (in case test isn't in deps/)
-        let mut alt = current;
-        alt.pop();
-        alt.push("uffsd");
-        if alt.exists() {
-            return alt;
-        }
-
-        // Fallback: assume it's in PATH
-        PathBuf::from("uffsd")
+    /// A file in the directory the daemon keeps its socket and pid file in.
+    fn runtime_file(name: &str) -> PathBuf {
+        dirs_next::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .join("uffs")
+            .join(name)
     }
 
-    /// Get the platform socket path.
-    fn socket_path() -> PathBuf {
-        let base = dirs_next::data_local_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-        #[cfg(target_os = "macos")]
-        {
-            base.join("uffs").join("daemon.sock")
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            base.join("uffs").join("daemon.sock")
-        }
+    /// The capture of drive G every test's daemon serves.
+    fn fixture() -> PathBuf {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/drive_g/G_mft.bin");
+        assert!(path.exists(), "fixture missing: {}", path.display());
+        path
     }
 
-    /// PID file path.
-    fn pid_path() -> PathBuf {
-        let base = dirs_next::data_local_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-        base.join("uffs").join("daemon.pid")
-    }
+    /// A daemon this test started.  It is stopped when the test ends, also
+    /// when the test ends in a failed assertion.
+    struct Daemon(Child);
 
-    /// Send a request and read one response line.
-    fn rpc(ws: &mut UnixStream, reader: &mut BufReader<UnixStream>, req: &str) -> String {
-        ws.write_all(req.as_bytes()).expect("write");
-        ws.write_all(b"\n").expect("newline");
-        ws.flush().expect("flush");
-        let mut line = String::new();
-        reader.read_line(&mut line).expect("read");
-        line
-    }
-
-    /// Start a daemon, wait for socket, return the child process.
-    ///
-    /// Returns `None` if the daemon binary is missing or the socket doesn't
-    /// appear.
-    fn start_daemon(exe: &std::path::Path, extra_args: &[&str]) -> Option<std::process::Child> {
-        if !exe.exists() {
-            return None;
-        }
-        drop(std::fs::remove_file(socket_path()));
-        drop(std::fs::remove_file(pid_path()));
-
-        let mut args = vec!["--idle-timeout", "30", "--log-level", "warn"];
-        args.extend_from_slice(extra_args);
-
-        let mut daemon = Command::new(exe)
-            .args(&args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn daemon");
-
-        let sock = socket_path();
-        for _tick in 0_i32..40_i32 {
-            std::thread::sleep(Duration::from_millis(100));
+    impl Daemon {
+        /// Start the daemon cargo built for this run (`CARGO_BIN_EXE_uffsd`:
+        /// cargo builds a package's binaries before its integration tests)
+        /// on the fixture, and wait for its socket.
+        ///
+        /// A daemon that does not come up fails the test.  A test that
+        /// returned here instead would pass without having tested anything.
+        fn start() -> Self {
+            let sock = runtime_file("daemon.sock");
             if sock.exists() {
-                return Some(daemon);
+                assert!(
+                    UnixStream::connect(&sock).is_err(),
+                    "a daemon is already serving {}: stop it first",
+                    sock.display()
+                );
+                // Nobody answers: a daemon that was killed left it behind.
+                std::fs::remove_file(&sock).expect("remove the stale socket");
             }
+
+            let child = Command::new(env!("CARGO_BIN_EXE_uffsd"))
+                .args(["--idle-timeout", "30", "--log-level", "warn", "--no-cache"])
+                .arg("--mft-file")
+                .arg(fixture())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn daemon");
+            let daemon = Self(child);
+
+            for _tick in 0_u8..40 {
+                std::thread::sleep(Duration::from_millis(100));
+                if sock.exists() {
+                    return daemon;
+                }
+            }
+            panic!("the daemon did not bring up {}", sock.display());
         }
-        drop(daemon.kill());
-        drop(daemon.wait());
-        None
+
+        /// Shut the daemon down the way a client does, with the nonce from
+        /// its pid file, and wait for the process to end.
+        fn shut_down(mut self, client: &mut Client) {
+            let pid_file = std::fs::read_to_string(runtime_file("daemon.pid")).expect("pid file");
+            let nonce = pid_file
+                .lines()
+                .nth(3)
+                .expect("the fourth line of the pid file is the nonce")
+                .trim();
+            let answer = client.rpc(&format!(
+                r#"{{"jsonrpc":"2.0","id":9999,"method":"shutdown","params":{{"nonce":"{nonce}"}}}}"#
+            ));
+            assert_eq!(
+                answer.pointer("/result/ok"),
+                Some(&Value::Bool(true)),
+                "shutdown with the nonce is accepted: {answer}"
+            );
+            let status = self.0.wait().expect("the daemon ends");
+            assert!(status.success(), "the daemon ends cleanly: {status}");
+        }
     }
 
-    /// Gracefully shut down a daemon using nonce-based shutdown, or kill it.
-    fn shutdown_daemon(
-        daemon: &mut std::process::Child,
-        ws: &mut UnixStream,
-        reader: &mut BufReader<UnixStream>,
-    ) {
-        let nonce = std::fs::read_to_string(pid_path())
-            .ok()
-            .and_then(|pid_content| {
-                pid_content
-                    .lines()
-                    .nth(3)
-                    .map(|line| line.trim().to_owned())
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            if !matches!(self.0.try_wait(), Ok(None)) {
+                return;
+            }
+            if let Err(err) = self.0.kill().and_then(|()| self.0.wait()) {
+                // A failing test is already reporting; do not abort over it.
+                assert!(
+                    std::thread::panicking(),
+                    "could not stop the daemon this test started: {err}"
+                );
+            }
+        }
+    }
+
+    /// One connection to the daemon.
+    struct Client {
+        /// The half requests are written to.
+        writer: UnixStream,
+        /// The half answers are read from.
+        reader: BufReader<UnixStream>,
+    }
+
+    impl Client {
+        /// Connect to the daemon's socket.
+        fn connect() -> Self {
+            let stream = UnixStream::connect(runtime_file("daemon.sock")).expect("connect");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("timeout");
+            let writer = stream.try_clone().expect("clone");
+            Self {
+                writer,
+                reader: BufReader::new(stream),
+            }
+        }
+
+        /// Write one request line.
+        fn send(&mut self, request: &str) {
+            self.writer.write_all(request.as_bytes()).expect("write");
+            self.writer.write_all(b"\n").expect("newline");
+            self.writer.flush().expect("flush");
+        }
+
+        /// The next answer.
+        ///
+        /// The daemon also sends its events down every connection.  An event
+        /// carries no `id`, an answer always does (`null` for a request that
+        /// could not be parsed), so events are skipped here.
+        fn answer(&mut self) -> Value {
+            (&mut self.reader)
+                .lines()
+                .map(|line| {
+                    serde_json::from_str::<Value>(&line.expect("read"))
+                        .expect("the daemon writes one JSON value per line")
+                })
+                .find(|message| message.get("id").is_some())
+                .expect("the daemon closed the connection before answering")
+        }
+
+        /// Send one request and read its answer.
+        fn rpc(&mut self, request: &str) -> Value {
+            self.send(request);
+            self.answer()
+        }
+
+        /// Ask for the status until `done` accepts it, for up to 30 seconds.
+        fn status_when(&mut self, awaited: &str, done: impl Fn(&Value) -> bool) -> Value {
+            for _poll in 0_u8..120 {
+                let status = self.rpc(STATUS);
+                if done(&status) {
+                    return status;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            panic!("the status never showed {awaited}");
+        }
+    }
+
+    /// `true` once the status says the daemon is ready.
+    fn is_ready(status: &Value) -> bool {
+        status
+            .pointer("/result/status/state")
+            .and_then(Value::as_str)
+            == Some("ready")
+    }
+
+    /// A daemon that has loaded the fixture, and one connection to it.
+    fn loaded_daemon() -> (Daemon, Client) {
+        let daemon = Daemon::start();
+        let mut client = Client::connect();
+        let status = client.status_when("a loaded drive G", |status| {
+            is_ready(status) && status.pointer("/result/drive_memory/0/drive").is_some()
+        });
+        assert_eq!(
+            status
+                .pointer("/result/drive_memory/0/drive")
+                .and_then(Value::as_str),
+            Some("G"),
+            "the fixture is drive G: {status}"
+        );
+        (daemon, client)
+    }
+
+    /// The rows of a search answer.
+    fn rows(answer: &Value) -> &[Value] {
+        answer
+            .pointer("/result/payload/data")
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("a search answer carries its rows: {answer}"))
+    }
+
+    /// The names in a search answer.
+    fn names(answer: &Value) -> Vec<&str> {
+        rows(answer)
+            .iter()
+            .map(|row| {
+                row.get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("every row has a name: {row}"))
             })
-            .unwrap_or_default();
-        if nonce.is_empty() {
-            drop(daemon.kill());
-        } else {
-            let _shutdown_resp = rpc(
-                ws,
-                reader,
-                &format!(
-                    r#"{{"jsonrpc":"2.0","id":9999,"method":"shutdown","params":{{"nonce":"{nonce}"}}}}"#
-                ),
-            );
-        }
-        drop(daemon.wait());
+            .collect()
     }
 
-    /// D2/D3 integration tests — all run against one daemon instance.
+    /// Every method answers, and what is not a method is refused.
     #[test]
-    #[ignore = "requires pre-built daemon binary — run with --ignored"]
+    #[ignore = "starts a daemon on this user's own socket — run with --ignored"]
     fn daemon_ipc_all_methods() {
-        let exe = daemon_exe();
-        let Some(mut daemon) = start_daemon(&exe, &[]) else {
-            return;
-        };
+        let (daemon, mut client) = loaded_daemon();
 
-        let stream = UnixStream::connect(socket_path()).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("timeout");
-        let mut ws = stream.try_clone().expect("clone");
-        let mut reader = BufReader::new(stream);
-
-        // Test 1: status
-        let status_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":1,"method":"status"}"#,
+        let status = client.rpc(STATUS);
+        assert!(
+            status.pointer("/result/pid").is_some_and(Value::is_u64),
+            "status has the pid: {status}"
         );
         assert!(
-            status_resp.contains("\"pid\""),
-            "status should have pid: {status_resp}"
-        );
-        assert!(
-            status_resp.contains("\"uptime_secs\""),
-            "status should have uptime: {status_resp}"
+            status
+                .pointer("/result/uptime_secs")
+                .is_some_and(Value::is_u64),
+            "status has the uptime: {status}"
         );
 
-        // Test 2: drives (empty)
-        let drives_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":2,"method":"drives"}"#,
+        let drives = client.rpc(r#"{"jsonrpc":"2.0","id":2,"method":"drives"}"#);
+        assert_eq!(
+            drives
+                .pointer("/result/drives/0/letter")
+                .and_then(Value::as_str),
+            Some("G"),
+            "the fixture's drive is listed: {drives}"
         );
         assert!(
-            drives_resp.contains("\"drives\":[]"),
-            "drives should be empty: {drives_resp}"
+            drives
+                .pointer("/result/drives/0/records")
+                .and_then(Value::as_u64)
+                .is_some_and(|records| records > 0),
+            "and it has records: {drives}"
         );
 
-        // Test 3: search (no data)
-        let search_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":3,"method":"search","params":{"pattern":"*.rs"}}"#,
+        let nothing = client.rpc(
+            r#"{"jsonrpc":"2.0","id":3,"method":"search","params":{"pattern":"no-such-file-*.zzz"}}"#,
+        );
+        assert_eq!(
+            nothing
+                .pointer("/result/total_count")
+                .and_then(Value::as_u64),
+            Some(0),
+            "nothing matches: {nothing}"
+        );
+        assert_eq!(
+            nothing
+                .pointer("/result/payload/kind")
+                .and_then(Value::as_str),
+            Some("empty"),
+            "and the answer says so instead of sending no rows: {nothing}"
         );
         assert!(
-            search_resp.contains("\"rows\":[]"),
-            "search should be empty: {search_resp}"
-        );
-        assert!(
-            search_resp.contains("\"records_scanned\":0"),
-            "should scan 0: {search_resp}"
+            nothing
+                .pointer("/result/records_scanned")
+                .and_then(Value::as_u64)
+                .is_some_and(|scanned| scanned > 0),
+            "the drive was searched all the same: {nothing}"
         );
 
-        // Test 4: unknown method → -32601
-        let unknown_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":4,"method":"nonexistent"}"#,
-        );
-        assert!(
-            unknown_resp.contains("-32601"),
-            "should be method not found: {unknown_resp}"
+        let unknown = client.rpc(r#"{"jsonrpc":"2.0","id":4,"method":"nonexistent"}"#);
+        assert_eq!(
+            unknown.pointer("/error/code").and_then(Value::as_i64),
+            Some(-32601),
+            "an unknown method is method-not-found: {unknown}"
         );
 
-        // Test 5: keepalive
-        let keepalive_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":5,"method":"keepalive"}"#,
-        );
-        assert!(
-            keepalive_resp.contains("\"ok\":true"),
-            "keepalive should return ok: {keepalive_resp}"
+        let keepalive = client.rpc(KEEPALIVE);
+        assert_eq!(
+            keepalive.pointer("/result/ok"),
+            Some(&Value::Bool(true)),
+            "keepalive answers ok: {keepalive}"
         );
 
-        // Test 6: invalid JSON → -32700
-        let parse_err_resp = rpc(&mut ws, &mut reader, "this is not json");
-        assert!(
-            parse_err_resp.contains("-32700"),
-            "should be parse error: {parse_err_resp}"
+        let not_json = client.rpc("this is not json");
+        assert_eq!(
+            not_json.pointer("/error/code").and_then(Value::as_i64),
+            Some(-32700),
+            "a line that is not JSON is a parse error: {not_json}"
         );
 
-        // Test 7: shutdown without nonce → rejected
-        let nonce_err_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":7,"method":"shutdown","params":{}}"#,
-        );
+        let no_nonce = client.rpc(r#"{"jsonrpc":"2.0","id":7,"method":"shutdown","params":{}}"#);
         assert!(
-            nonce_err_resp.contains("nonce"),
-            "should mention nonce: {nonce_err_resp}"
+            no_nonce
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .is_some_and(|message| message.contains("nonce")),
+            "shutdown without the nonce is refused: {no_nonce}"
         );
 
-        // Test 8: shutdown with correct nonce → accepted
-        shutdown_daemon(&mut daemon, &mut ws, &mut reader);
+        daemon.shut_down(&mut client);
     }
 
-    /// Real-data integration test: loads `G_mft.bin` fixture, verifies actual
-    /// search.
+    /// A search finds what the capture holds and honours its limit.
     #[test]
-    #[ignore = "requires pre-built daemon binary — run with --ignored"]
+    #[ignore = "starts a daemon on this user's own socket — run with --ignored"]
     fn real_data_search() {
-        let exe = daemon_exe();
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("tests/fixtures/drive_g/G_mft.bin");
-        if !fixture.exists() {
-            return;
-        }
+        let (daemon, mut client) = loaded_daemon();
 
-        let fixture_str = fixture.to_str().unwrap();
-        let Some(mut daemon) = start_daemon(&exe, &["--mft-file", fixture_str, "--no-cache"])
-        else {
-            return;
-        };
-
-        let stream = UnixStream::connect(socket_path()).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("timeout");
-        let mut ws = stream.try_clone().expect("clone");
-        let mut reader = BufReader::new(stream);
-
-        // Poll until daemon finishes loading
-        let mut loaded = false;
-        for _poll in 0_i32..60_i32 {
-            let resp = rpc(
-                &mut ws,
-                &mut reader,
-                r#"{"jsonrpc":"2.0","id":0,"method":"drives"}"#,
-            );
-            if resp.contains("\"letter\":\"G\"") {
-                loaded = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        if !loaded {
-            drop(daemon.kill());
-            drop(daemon.wait());
-            return;
-        }
-
-        let drives_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":1,"method":"drives"}"#,
-        );
-        assert!(
-            drives_resp.contains("\"letter\":\"G\""),
-            "should have drive G: {drives_resp}"
-        );
-
-        let search_all = rpc(
-            &mut ws,
-            &mut reader,
+        let ten = client.rpc(
             r#"{"jsonrpc":"2.0","id":2,"method":"search","params":{"pattern":"*","limit":10}}"#,
         );
-        assert!(
-            search_all.contains("\"name\""),
-            "search * should return results with name: {search_all}"
-        );
+        assert_eq!(rows(&ten).len(), 10, "ten rows were asked for: {ten}");
 
-        let search_txt = rpc(
-            &mut ws,
-            &mut reader,
+        let text_files = client.rpc(
             r#"{"jsonrpc":"2.0","id":3,"method":"search","params":{"pattern":"*.txt","limit":50}}"#,
         );
+        let found = names(&text_files);
         assert!(
-            search_txt.contains("\"rows\""),
-            "search *.txt should have rows field: {search_txt}"
-        );
-
-        let status_resp = rpc(
-            &mut ws,
-            &mut reader,
-            r#"{"jsonrpc":"2.0","id":4,"method":"status"}"#,
+            found.contains(&"doc1.txt"),
+            "doc1.txt is on the drive: {found:?}"
         );
         assert!(
-            status_resp.contains("\"ready\"") || status_resp.contains("\"Ready\""),
-            "status should be ready: {status_resp}"
+            found
+                .iter()
+                .all(|name| name.to_ascii_lowercase().ends_with(".txt")),
+            "only .txt files match *.txt: {found:?}"
         );
 
-        shutdown_daemon(&mut daemon, &mut ws, &mut reader);
+        daemon.shut_down(&mut client);
+    }
+
+    /// A refresh reads the capture again and the status says how it ended;
+    /// a drive the daemon does not hold is named as failed.
+    #[test]
+    #[ignore = "starts a daemon on this user's own socket — run with --ignored"]
+    fn refresh_reloads_the_drive_and_reports_it() {
+        let (daemon, mut client) = loaded_daemon();
+        let before = client.rpc(STATUS);
+        assert!(
+            before.pointer("/result/last_refresh").is_none(),
+            "no refresh has run yet: {before}"
+        );
+        let records = before.pointer("/result/drive_memory/0/records").cloned();
+
+        let ack = client.rpc(r#"{"jsonrpc":"2.0","id":5,"method":"refresh"}"#);
+        assert_eq!(
+            ack.pointer("/result/ok"),
+            Some(&Value::Bool(true)),
+            "the refresh starts: {ack}"
+        );
+        let after = client.status_when("the refresh's report", |status| {
+            is_ready(status) && status.pointer("/result/last_refresh").is_some()
+        });
+        assert_eq!(
+            after.pointer("/result/last_refresh/reloaded"),
+            Some(&serde_json::json!(["G"])),
+            "G was reloaded: {after}"
+        );
+        assert_eq!(
+            after.pointer("/result/last_refresh/failed"),
+            Some(&serde_json::json!([])),
+            "nothing failed: {after}"
+        );
+        assert_eq!(
+            after.pointer("/result/drive_memory/0/records").cloned(),
+            records,
+            "the capture did not change, so neither did the record count: {after}"
+        );
+
+        let named = client
+            .rpc(r#"{"jsonrpc":"2.0","id":6,"method":"refresh","params":{"drives":["Z","G"]}}"#);
+        assert_eq!(
+            named.pointer("/result/ok"),
+            Some(&Value::Bool(true)),
+            "the second refresh starts: {named}"
+        );
+        let reported = client.status_when("the failed drive Z", |status| {
+            is_ready(status) && status.pointer("/result/last_refresh/failed/0").is_some()
+        });
+        assert_eq!(
+            reported
+                .pointer("/result/last_refresh/failed/0/drive")
+                .and_then(Value::as_str),
+            Some("Z"),
+            "Z is not a drive of this daemon: {reported}"
+        );
+        assert_eq!(
+            reported.pointer("/result/last_refresh/reloaded"),
+            Some(&serde_json::json!(["G"])),
+            "G was reloaded all the same: {reported}"
+        );
+
+        let search = client.rpc(
+            r#"{"jsonrpc":"2.0","id":7,"method":"search","params":{"pattern":"*.txt","limit":5}}"#,
+        );
+        assert_eq!(
+            rows(&search).len(),
+            5,
+            "searches go on after a refresh: {search}"
+        );
+
+        daemon.shut_down(&mut client);
     }
 
     /// D3.5.4: Benchmark — measure client round-trip latency (target <15ms).
+    ///
+    /// The daemon answers at most 100 requests a second on a connection and
+    /// refuses the rest, so the measurement stays well under that: every
+    /// round trip counted here is one the daemon really served.
     #[test]
-    #[ignore = "requires pre-built daemon binary — run with --ignored"]
+    #[ignore = "starts a daemon on this user's own socket — run with --ignored"]
     fn benchmark_round_trip_latency() {
-        let exe = daemon_exe();
-        let Some(mut daemon) = start_daemon(&exe, &[]) else {
-            return;
-        };
+        let (daemon, _setup) = loaded_daemon();
+        let mut client = Client::connect();
 
-        let stream = UnixStream::connect(socket_path()).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("timeout");
-        let mut ws = stream.try_clone().expect("clone");
-        let mut reader = BufReader::new(stream);
-
-        // Warm up
-        std::thread::sleep(Duration::from_millis(200));
-        for _warmup in 0_i32..10_i32 {
-            let resp = rpc(
-                &mut ws,
-                &mut reader,
-                r#"{"jsonrpc":"2.0","id":0,"method":"keepalive"}"#,
+        for _warmup in 0_u8..5 {
+            let warm = client.rpc(KEEPALIVE);
+            assert_eq!(
+                warm.pointer("/result/ok"),
+                Some(&Value::Bool(true)),
+                "{warm}"
             );
-            if resp.is_empty() {
-                drop(daemon.kill());
-                return;
-            }
         }
 
-        // Benchmark: 100 keepalive requests
-        let iterations = 100_usize;
-        let mut latencies = Vec::with_capacity(iterations);
-        for i in 0_usize..iterations {
-            let start = std::time::Instant::now();
-            let resp = rpc(
-                &mut ws,
-                &mut reader,
-                &format!(
-                    r#"{{"jsonrpc":"2.0","id":{},"method":"keepalive"}}"#,
-                    i + 1000_usize
-                ),
+        let iterations = 50_u32;
+        let started = std::time::Instant::now();
+        for _round in 0..iterations {
+            let answer = client.rpc(KEEPALIVE);
+            assert_eq!(
+                answer.pointer("/result/ok"),
+                Some(&Value::Bool(true)),
+                "{answer}"
             );
-            let elapsed = start.elapsed();
-            if resp.contains("\"ok\"") {
-                latencies.push(elapsed);
-            }
         }
-
-        let total: Duration = latencies.iter().sum();
-        let count = u32::try_from(iterations).unwrap_or(100_u32);
-        let avg = total / count;
+        let average = started.elapsed() / iterations;
 
         assert!(
-            avg.as_millis() < 15_u128,
-            "average latency {avg:?} exceeds 15ms target"
+            average < Duration::from_millis(15),
+            "average round trip {average:?} exceeds the 15 ms target"
         );
 
-        shutdown_daemon(&mut daemon, &mut ws, &mut reader);
+        daemon.shut_down(&mut client);
     }
 
     /// D2.7.4: Concurrent clients — 3 connections, interleaved queries.
     #[test]
-    #[ignore = "requires pre-built daemon binary — run with --ignored"]
+    #[ignore = "starts a daemon on this user's own socket — run with --ignored"]
     fn concurrent_clients() {
-        let exe = daemon_exe();
-        let Some(mut daemon) = start_daemon(&exe, &[]) else {
-            return;
-        };
+        let (daemon, mut first) = loaded_daemon();
+        let mut second = Client::connect();
+        let mut third = Client::connect();
 
-        let sock = socket_path();
-        let mut clients: Vec<(UnixStream, BufReader<UnixStream>)> = (0_i32..3_i32)
-            .filter_map(|_conn_idx| {
-                let stream = UnixStream::connect(&sock).ok()?;
-                stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-                let ws = stream.try_clone().ok()?;
-                let rdr = BufReader::new(stream);
-                Some((ws, rdr))
-            })
-            .collect();
+        // All three ask before any of them reads.
+        first.send(r#"{"jsonrpc":"2.0","id":100,"method":"status"}"#);
+        second.send(r#"{"jsonrpc":"2.0","id":200,"method":"drives"}"#);
+        third.send(r#"{"jsonrpc":"2.0","id":300,"method":"keepalive"}"#);
 
-        assert_eq!(clients.len(), 3_usize, "should connect 3 clients");
+        let status = first.answer();
+        assert_eq!(
+            status.get("id").and_then(Value::as_u64),
+            Some(100),
+            "{status}"
+        );
+        assert!(status.pointer("/result/pid").is_some(), "{status}");
 
-        let requests = [
-            r#"{"jsonrpc":"2.0","id":100,"method":"status"}"#,
-            r#"{"jsonrpc":"2.0","id":200,"method":"drives"}"#,
-            r#"{"jsonrpc":"2.0","id":300,"method":"keepalive"}"#,
-        ];
-        for (req_line, (ws, _)) in requests.iter().zip(clients.iter_mut()) {
-            ws.write_all(req_line.as_bytes()).expect("write");
-            ws.write_all(b"\n").expect("newline");
-            ws.flush().expect("flush");
-        }
+        let drives = second.answer();
+        assert_eq!(
+            drives.get("id").and_then(Value::as_u64),
+            Some(200),
+            "{drives}"
+        );
+        assert!(drives.pointer("/result/drives").is_some(), "{drives}");
 
-        let mut responses = Vec::new();
-        for (_, rdr) in &mut clients {
-            let mut line = String::new();
-            rdr.read_line(&mut line).expect("read response");
-            responses.push(line);
-        }
+        let keepalive = third.answer();
+        assert_eq!(
+            keepalive.get("id").and_then(Value::as_u64),
+            Some(300),
+            "{keepalive}"
+        );
+        assert_eq!(
+            keepalive.pointer("/result/ok"),
+            Some(&Value::Bool(true)),
+            "{keepalive}"
+        );
 
-        #[expect(clippy::indexing_slicing, reason = "test with known 3-element vec")]
-        {
-            assert!(
-                responses[0].contains("\"id\":100"),
-                "client 0 should get id 100: {}",
-                responses[0]
-            );
-            assert!(
-                responses[0].contains("\"pid\""),
-                "client 0 should get status: {}",
-                responses[0]
-            );
-            assert!(
-                responses[1].contains("\"id\":200"),
-                "client 1 should get id 200: {}",
-                responses[1]
-            );
-            assert!(
-                responses[1].contains("\"drives\""),
-                "client 1 should get drives: {}",
-                responses[1]
-            );
-            assert!(
-                responses[2].contains("\"id\":300"),
-                "client 2 should get id 300: {}",
-                responses[2]
-            );
-            assert!(
-                responses[2].contains("\"ok\":true"),
-                "client 2 should get keepalive ok: {}",
-                responses[2]
-            );
-        };
-
-        let Some(&mut (ref mut ws, ref mut rdr)) = clients.first_mut() else {
-            return;
-        };
-        shutdown_daemon(&mut daemon, ws, rdr);
+        daemon.shut_down(&mut first);
     }
 }
